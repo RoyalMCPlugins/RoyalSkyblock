@@ -66,6 +66,7 @@ import com.mystipixel.royalcommon.storage.DbExecutor
 import com.mystipixel.royalcommon.storage.MainThread
 import com.mystipixel.royalcommon.storage.ServerId
 import com.willfp.eco.core.bstats.EcoMetricsChart
+import com.willfp.eco.core.config.base.ConfigYml
 import com.willfp.libreforge.loader.LibreforgePlugin
 import com.willfp.libreforge.loader.configs.ConfigCategory
 import org.bukkit.configuration.file.FileConfiguration
@@ -274,6 +275,14 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     /** The plugin's database thread. Null before enable finished and after shutdown. */
     fun db(): DbExecutor? = dbExecutor
+
+    /**
+     * Keep keys the shipped config.yml doesn't have. eco's default config.yml drops every such key at boot,
+     * and several sections here are open lists the admin fills in (island.world-rules.gamerules ships
+     * spawn_monsters commented out, island-mobs.families, ...), so a key the admin added vanished on restart.
+     * Missing default keys are still added.
+     */
+    override fun createConfigYml(): ConfigYml = ConfigYml(this, false)
 
     override fun handleEnable() {
         this.messageManager = MessageManager(this)
