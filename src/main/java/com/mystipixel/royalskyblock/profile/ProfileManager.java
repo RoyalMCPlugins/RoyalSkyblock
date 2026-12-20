@@ -1,6 +1,8 @@
 package com.mystipixel.royalskyblock.profile;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.api.ProfileDeleteEvent;
+import com.mystipixel.royalskyblock.api.ProfileSwitchEvent;
 import com.mystipixel.royalskyblock.bank.BankService;
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalcommon.storage.PlayerHandoff;
@@ -377,6 +379,19 @@ public final class ProfileManager {
         return new java.util.ArrayList<>(byId.values());
     }
 
+    /**
+     * The active profile of a player whose profile is loaded on this server, from memory only (never the
+     * store): null while it loads, for a player kicked on join, and for players who are not here.
+     */
+    public @Nullable UUID loadedActiveProfileId(UUID player) {
+        return refused.contains(player) ? null : activeProfile.get(player);
+    }
+
+    /** A profile from memory only, or null when it is not cached. */
+    public @Nullable Profile cachedProfile(UUID id) {
+        return id == null ? null : profileCache.get(id);
+    }
+
     public @Nullable UUID getActiveProfileId(UUID player) {
         if (refused.contains(player)) {
             return null;   // kicked on join: their profile isn't loaded, and must not be cached or saved over
@@ -594,6 +609,10 @@ public final class ProfileManager {
         refused.remove(player.getUniqueId());   // a quit that never arrived must not block this session's saves
         try {
             join(player);
+            UUID loaded = activeProfile.get(player.getUniqueId());
+            if (loaded != null) {
+                Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, null, loaded));
+            }
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
             // Their rows couldn't be read. Loading nothing and saving on quit would write the empty slate over
             // the real rows (or hand a returning player a brand-new profile), so send them away untouched.
@@ -960,6 +979,7 @@ public final class ProfileManager {
         activeProfile.put(uuid, targetId);
         state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
         deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
+        Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, current, targetId));
 
         // take them to the target island (creating it if this profile has never had one)
         if (announceNewIsland && plugin.islands().getIslandByProfile(targetId) == null) {
@@ -1072,12 +1092,23 @@ public final class ProfileManager {
                     : CompletableFuture.completedFuture(null);
             return worldDelete
                     .thenRun(() -> storage.deleteProfile(targetId))
+                    .thenRun(() -> fireDeleted(targetId, uuid))
                     .thenApply(ignored -> true)
                     .whenComplete((ok, error) -> {
                         profileCache.remove(targetId);   // anything that re-read it meanwhile
                         deleting.remove(targetId);
                     });
         });
+    }
+
+    // listeners expect the main thread; the delete can finish on the storage thread
+    private void fireDeleted(UUID profileId, UUID owner) {
+        Runnable fire = () -> Bukkit.getPluginManager().callEvent(new ProfileDeleteEvent(profileId, owner));
+        if (Bukkit.isPrimaryThread()) {
+            fire.run();
+        } else if (plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, fire);
+        }
     }
 
     /**
