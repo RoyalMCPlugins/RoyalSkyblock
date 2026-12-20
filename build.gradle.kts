@@ -27,7 +27,11 @@ repositories {
         filter { includeGroup("com.github.joogiebear") }
     }
     maven("https://jitpack.io")
-    maven("https://repo.extendedclip.com/content/repositories/placeholderapi/")
+    // PlaceholderAPI only: while this host is down, every other dependency would otherwise fail on it too
+    exclusiveContent {
+        forRepository { maven("https://repo.extendedclip.com/content/repositories/placeholderapi/") }
+        filter { includeGroup("me.clip") }
+    }
     // Advanced Slime Paper (ASP) — the maintained SlimeWorld lineage, providing the per-island
     // world backend. RoyalSkyblock compiles against its API; the server runs the ASP fork.
     // Deliberately the RELEASES repository, not maven-snapshots: it cannot serve a -SNAPSHOT at
