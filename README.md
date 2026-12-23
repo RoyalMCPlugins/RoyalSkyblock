@@ -153,7 +153,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 
 ## EconGuard integration
 
-If [EconGuard](https://github.com/joogiebear/EconGuard) is installed, the island bank reports its
+If [EconGuard](https://github.com/RoyalMCPlugins/EconGuard) is installed, the island bank reports its
 movements to the shared ledger (`bank` source), the same way RoyalBank does, so `/eg history <player>`
 shows them next to the player's other economy activity. There is nothing to enable.
 

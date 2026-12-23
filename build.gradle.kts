@@ -23,7 +23,7 @@ repositories {
     maven("https://repo.auxilor.io/repository/maven-public/")
     // royal-common before jitpack: jitpack serves com.github.* too and would try to build it from a tag
     exclusiveContent {
-        forRepository { maven("https://raw.githubusercontent.com/joogiebear/royal-common/maven") }
+        forRepository { maven("https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven") }
         filter { includeGroup("com.github.joogiebear") }
     }
     maven("https://jitpack.io")
