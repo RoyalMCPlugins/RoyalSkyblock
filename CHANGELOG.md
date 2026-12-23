@@ -1,3 +1,14 @@
+## 2026.52.0 - 2026-12-23
+
+### Features
+- profile switch and delete events, profile lookups in the API (`21bcf7a`)
+
+### Fixes
+- config.yml keeps keys the shipped defaults don't have (`b97f8d5`)
+
+### Other
+- Strip tool attribution footers from PRs and comments (#34) (`021e2ac`)
+
 ## 2026.50.3 - 2026-12-11
 
 ### Features
