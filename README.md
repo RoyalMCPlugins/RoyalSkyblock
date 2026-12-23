@@ -204,6 +204,23 @@ try {
 Resolve the `Method` once at startup rather than on every call. Extensions that compile against
 RoyalSkyblock can call `RoyalSkyblockApi.savePlayerNow` directly.
 
+`activeProfileId(UUID player)` returns the player's active profile id (the same value as
+`%royalskyblock_profile_id%`) and `profileGamemode(UUID player)` its game mode in lower case (`solo`,
+`coop` or `ironman`). Both answer from memory only, so they never block, and return null while the
+player's profile is still loading or when the player is not on this server.
+
+### Profile events
+
+Two Bukkit events in `com.mystipixel.royalskyblock.api`, both fired on the main thread:
+
+- `ProfileSwitchEvent` (`getPlayer()`, `getFrom()`, `getTo()`, `isJoin()`): the player's active profile
+  changed and the new profile's state, eco data included, is loaded. It also fires once on join when
+  the profile has loaded, with `getFrom()` null. Drop anything cached per profile here.
+- `ProfileDeleteEvent` (`getProfileId()`, `getOwner()`): a profile and its island were deleted.
+
+A plugin without a build dependency can listen by class name with
+`Bukkit.getPluginManager().registerEvent(...)` and read the getters by reflection.
+
 ## License / attribution
 
 Part of the Royal suite by Mystipixel. Built for Advanced Slime Paper (MC 26.2 / Java 25) on the eco platform.

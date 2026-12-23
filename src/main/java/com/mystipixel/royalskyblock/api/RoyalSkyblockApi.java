@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.api;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -38,5 +39,32 @@ public final class RoyalSkyblockApi {
         }
         Player online = Bukkit.getPlayer(player);
         return online != null && plugin.profiles().requestSave(online);
+    }
+
+    /**
+     * The player's active profile id, the same as {@code %royalskyblock_profile_id%}. Only answers for a
+     * player whose profile is loaded on this server, from memory: null while it is still loading, for
+     * offline players, and when RoyalSkyblock is not enabled. Main thread or any thread; never blocks.
+     */
+    public static UUID activeProfileId(UUID player) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        if (plugin == null || player == null) {
+            return null;
+        }
+        return plugin.profiles().loadedActiveProfileId(player);
+    }
+
+    /**
+     * The game mode of the player's active profile in lower case ({@code solo}, {@code coop}, {@code ironman}),
+     * or null whenever {@link #activeProfileId(UUID)} is null. Never blocks.
+     */
+    public static String profileGamemode(UUID player) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        UUID active = activeProfileId(player);
+        if (plugin == null || active == null) {
+            return null;
+        }
+        Profile profile = plugin.profiles().cachedProfile(active);
+        return profile != null ? profile.gamemode().key() : null;
     }
 }
