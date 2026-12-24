@@ -45,6 +45,40 @@ public final class EcoProfileBridge {
         return UUID.nameUUIDFromBytes(("rsb-profile:" + player + ":" + profileId).getBytes());
     }
 
+    /**
+     * Run something that reads or changes a shadow profile, then have eco save it and drop it from memory.
+     * eco only does that by itself for the profiles of players who quit, and a copy kept here would hide what
+     * another server on the same database writes later. An eco without that call just runs the action.
+     */
+    public void transiently(UUID shadow, Runnable action) {
+        java.lang.reflect.Method transientProfile = null;
+        if (present) {
+            try {
+                transientProfile = com.willfp.eco.core.Eco.class
+                        .getMethod("runWithTransientProfile", UUID.class, Runnable.class);
+            } catch (NoSuchMethodException olderEco) {
+                // run it directly below
+            }
+        }
+        if (transientProfile == null) {
+            action.run();
+            return;
+        }
+        boolean[] started = {false};
+        try {
+            transientProfile.invoke(com.willfp.eco.core.Eco.get(), shadow, (Runnable) () -> {
+                started[0] = true;
+                action.run();
+            });
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() instanceof RuntimeException failed ? failed : new IllegalStateException(e.getCause());
+        } catch (IllegalAccessException e) {
+            if (!started[0]) {
+                action.run();
+            }
+        }
+    }
+
     /** Copy the player's live eco data into a profile's shadow (called when leaving that profile). */
     public void save(UUID player, UUID profileId) {
         if (resolverActive) {

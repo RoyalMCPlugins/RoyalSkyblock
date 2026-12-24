@@ -53,12 +53,11 @@ world:
   # The ASP data-source islands are stored in. Must be a loader ASP has registered:
   #   file  : flat .slime files under the ASP world folder (single server only)
   #   mysql : slime blobs in MySQL
-  #   mongo : slime blobs in MongoDB
   # Servers sharing a mysql storage database need mysql here as well, so an island's blocks
   # follow it to whichever server hosts it. Only one server hosts an island at a time.
   slime-data-source: file
 
-  # Islands are named "<prefix><owner-uuid>" in the data source.
+  # Islands are named "<prefix><island-id>" in the data source.
   world-name-prefix: "island_"
 
   # Seconds an island stays loaded after its last player leaves. 0 = unload at once.
@@ -110,11 +109,26 @@ island:
   # Either way a visitor cannot break, place, or use buckets.
   protection:
     visitor-mode: read-only
+    # A coop member has member rights (build, chests, pickup, minions) only while the coop is their
+    # ACTIVE profile. On another of their profiles, Ironman included, they are a visitor on the coop
+    # island, so they cannot carry chest contents or drops over to that other profile.
+    # false = the old behaviour: anyone on the roster has member rights whatever profile they are on.
+    members-need-active-profile: true
+
+  # Players an island owner trusts with /is trust. They may build and use containers there, without
+  # joining the coop. It never works on an Ironman island or on an Ironman profile, and it only
+  # counts on the profile the player was on when they were trusted.
+  trust:
+    enabled: true
+    # Only while a member of the island is on this server and playing it. false = at any time.
+    needs-member-online: true
 
   # Max members on a fresh island (owner counts as one). Raised by island upgrades.
   starting-member-limit: 4
 
-  # Cooldown (seconds) between an island reset and the next allowed reset.
+  # Cooldown (seconds) between an island reset and the next allowed reset, per player. Deleting an
+  # island (/is delete) and deleting a profile that has one both count, so the starter chest can't
+  # be farmed. 0 = no cooldown. Players with royalskyblock.bypass skip it.
   reset-cooldown-seconds: 300
 
   # The starter island that gets built for a new player.
@@ -206,6 +220,8 @@ island:
 profiles:
   # How many profiles a player may have.
   max-profiles: 3
+  # Seconds a player waits between two profile switches of their own. 0 = no wait.
+  switch-cooldown-seconds: 0
 
   # Seconds between saves of each online player's profile (inventory, ender chest, XP, health,
   # hunger, eco progression), so a crash only rolls players back a few minutes. Saves are spread
@@ -223,6 +239,38 @@ coop:
   max-members: 4
   # How long a coop invite stays valid before it expires.
   invite-timeout-seconds: 60
+
+  # What happens to the things of a member who leaves or is removed: the items they carried on the coop,
+  # their personal bank savings there, and their purse there (with an economy that keeps one per profile,
+  # such as EcoBits). Levels, skills and other progression always stay with the coop profile.
+  leaving:
+    #   payout   They get everything on one of their other profiles. Default.
+    #   forfeit  Hypixel style: it all stays with the coop. The members who remain can take it with
+    #            /is claim <player> until claim-hours have passed, then it is deleted. If the player is
+    #            invited back before anyone claimed it, it is theirs again. Best together with
+    #            kick.mode: vote, or an owner can kick a member to take their things.
+    # Deleting a coop profile always pays its members out.
+    settlement: payout
+    # forfeit only: hours the remaining members have to claim.
+    claim-hours: 36
+
+  # Who decides that a member has to go.
+  kick:
+    #   owner  The owner removes anyone, a co-owner removes members. Default.
+    #   vote   Hypixel style: any member votes with /is kick <player> while on the coop profile, and the
+    #          player is removed once enough of the others agree. Nobody can kick alone.
+    mode: owner
+    # vote only: share (%) of the other members that has to agree. It always takes at least two of them.
+    vote-percent: 100
+    # vote only: hours a vote counts before it lapses.
+    vote-hours: 72
+    # vote only: days before someone who joined after the player has a say about them, so nobody can invite
+    # an alt to get a member out. Until then they are not counted at all. 0 = at once.
+    voter-days: 7
+    # vote only: in a two-player coop there is nobody to vote with, so one may remove the other after this
+    # many days offline. An owner can only be voted out after the same time; the longest-serving co-owner
+    # (else member) then becomes the owner. 0 = never.
+    inactive-days: 35
 
   # Shared coop bank, part of the built-in bank: levels, max balance and interest come from bank.yml,
   # and money moves through your Vault economy. Needs Vault.
@@ -450,6 +498,8 @@ settings:
 profile:
   # Hotbar slots (1-9) owned by another plugin (e.g. RoyalJoin's menu item), left out of the
   # per-profile inventory so the item isn't duplicated or lost on a profile switch.
+  # Plugins that tag their items for RoyalSkyblock (royalskyblock:keep_across_profiles) need no
+  # entry here: a tagged item stays with the player whatever slot it is in.
   externally-managed-hotbar-slots: []
 
 # Island trash: deleted islands are archived to plugins/RoyalSkyblock/trash/ as .slime files.

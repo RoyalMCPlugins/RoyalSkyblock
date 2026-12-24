@@ -1,14 +1,22 @@
 package com.mystipixel.royalskyblock.island;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.api.IslandCreateEvent;
+import com.mystipixel.royalskyblock.api.IslandLoadEvent;
 import com.mystipixel.royalskyblock.api.IslandCatchupEvent;
+import com.mystipixel.royalskyblock.api.IslandDeleteEvent;
+import com.mystipixel.royalskyblock.api.IslandPreDeleteEvent;
+import com.mystipixel.royalskyblock.message.Reason;
+import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalcommon.storage.VersionPoller;
 import com.mystipixel.royalskyblock.data.IslandHostLock;
 import com.mystipixel.royalskyblock.data.SqlStorage;
 import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.data.StorageException;
+import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -52,6 +60,9 @@ public final class IslandManager {
     private final Map<UUID, CompletableFuture<Island>> creating = new ConcurrentHashMap<>();
     // null on stores nothing else writes to (eco storage)
     private volatile @Nullable VersionPoller<UUID> poller;
+    // loads in flight by island, so a second request joins the first: the server refuses to load a world twice
+    private final Map<UUID, CompletableFuture<World>> loading = new ConcurrentHashMap<>();
+
     // islands this server is claiming or loading right now, with how many loads are in flight for each
     private final Map<UUID, Integer> claiming = new ConcurrentHashMap<>();
     // world uid to the island id its name carries, or NOT_ISLAND; cleared when the config (and so the prefix) changes
@@ -192,6 +203,20 @@ public final class IslandManager {
         return islandId == null || NOT_ISLAND.equals(islandId) ? null : getIsland(islandId);
     }
 
+    /** As {@link #getIslandByWorld}, but only from the cache, where the island of every loaded world is once it is ready. */
+    public @Nullable Island cachedIslandByWorld(World world) {
+        String name = world.getName();
+        if (name.length() < 36) {
+            return null;
+        }
+        try {
+            Island island = byId.get(UUID.fromString(name.substring(name.length() - 36)));
+            return island != null && name.equals(island.worldName()) ? island : null;
+        } catch (IllegalArgumentException notAnIslandWorld) {
+            return null;
+        }
+    }
+
     // An island world always ends in its island's id. NOT_ISLAND unless that island's stored world name is this
     // world; null (nothing remembered, asked again next time) when the store can't answer.
     private @Nullable UUID islandIdByStoredName(String worldName) {
@@ -259,13 +284,28 @@ public final class IslandManager {
         if (db == null) {
             return;
         }
+        Map<UUID, Integer> editsBefore = new HashMap<>();
+        for (UUID id : changed) {
+            Island cached = byId.get(id);
+            if (cached != null) {
+                editsBefore.put(id, cached.edits());
+            }
+        }
         db.submit("reload islands", () -> {
             Map<UUID, Island> fresh = new HashMap<>();
             for (UUID id : changed) {
                 fresh.put(id, storage.getIsland(id));
             }
             return fresh;
-        }).thenAcceptAsync(fresh -> fresh.forEach(this::refresh), db.mainThread());
+        }).thenAcceptAsync(fresh -> fresh.forEach((id, island) -> {
+            Island cached = byId.get(id);
+            Integer before = editsBefore.get(id);
+            if (cached != null && before != null && before != cached.edits()) {
+                reload(Set.of(id));   // changed here since the read, which may not have that change yet
+            } else {
+                refresh(id, island);
+            }
+        }), db.mainThread());
     }
 
     // main thread; fresh is null when another server deleted the island
@@ -283,7 +323,12 @@ public final class IslandManager {
         }
         int radius = cached.radius();
         UUID profile = cached.profileId();
+        boolean open = cached.isEnabled(IslandSetting.VISITORS_ALLOWED);
         cached.copyFrom(fresh);
+        if (open && !cached.isEnabled(IslandSetting.VISITORS_ALLOWED)) {
+            evacuateVisitors(cached, plugin.messages().raw("island.closed-to-visitors"));   // closed on another server
+        }
+        evacuateBanned(cached);
         if (!profile.equals(fresh.profileId())) {
             profileToIsland.remove(profile, id);
             profileToIsland.put(fresh.profileId(), id);
@@ -373,7 +418,15 @@ public final class IslandManager {
                         return island;
                     }).exceptionallyCompose(error -> worlds.deleteIsland(worldName)
                             .handle((ignored, cleanupError) -> null)
-                            .thenCompose(ignored -> CompletableFuture.<Island>failedFuture(error)));
+                            .thenCompose(ignored -> CompletableFuture.<Island>failedFuture(error)))
+                            .thenCompose(created -> onMain(() -> {
+                        World world = Bukkit.getWorld(worldName);
+                        if (world != null) {
+                            Bukkit.getPluginManager().callEvent(new IslandCreateEvent(islandId, profileId, world));
+                            Bukkit.getPluginManager().callEvent(new IslandLoadEvent(islandId, profileId, world));
+                        }
+                        return created;
+                    }));
                 })
                 .whenComplete((island, error) -> endClaim(islandId, worldName, error));
     }
@@ -389,19 +442,56 @@ public final class IslandManager {
             }));
         }
         UUID id = island.id();
+        CompletableFuture<World> load = new CompletableFuture<>();
+        CompletableFuture<World> running = loading.putIfAbsent(id, load);
+        if (running != null) {
+            return running;
+        }
+        claimAndLoad(island).whenComplete((world, error) -> {
+            loading.remove(id);
+            if (error != null) {
+                load.completeExceptionally(error);
+            } else {
+                load.complete(world);
+            }
+        });
+        return load;
+    }
+
+    private CompletableFuture<World> claimAndLoad(Island island) {
+        UUID id = island.id();
         beginClaim(id);
+        int edits = island.edits();
         return claimHost(id, true)
-                .thenCompose(claim -> worlds.loadIsland(island.worldName()).thenCompose(world -> onMain(() -> {
-                    if (claim.fresh() != null) {
-                        island.copyFrom(claim.fresh());   // what the last host saved, not this server's old copy
-                    }
+                .thenCompose(claim -> worlds.loadIsland(island.worldName())
+                        .thenCompose(world -> onMain(() -> takeFresh(island, claim.fresh(), edits))
+                                .thenCompose(taken -> taken).thenApply(ignored -> world))
+                        .thenCompose(world -> onMain(() -> {
                     plugin.unloads().forget(island.worldName());
                     plugin.worldRules().applyGameRules(world);
                     fireCatchup(island, world, claim.unloadedAt());
                     plugin.upgrades().onIslandLoaded(island);
+                    Bukkit.getPluginManager().callEvent(new IslandLoadEvent(id, island.profileId(), world));
                     return world;
                 })))
                 .whenComplete((world, error) -> endClaim(id, island.worldName(), error));
+    }
+
+    // Copies what the last host saved over this server's old copy. A row read before a change made here meanwhile
+    // (someone banned while the world was loading) would undo it, so it is read again. Main thread.
+    private CompletableFuture<Void> takeFresh(Island island, @Nullable Island fresh, int editsAtRead) {
+        DbExecutor db = plugin.db();
+        if (fresh == null || db == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        int edits = island.edits();
+        if (edits == editsAtRead) {
+            island.copyFrom(fresh);
+            return CompletableFuture.completedFuture(null);
+        }
+        return db.submit("read island " + island.id(), () -> storage.getIsland(island.id()))
+                .thenCompose(again -> onMain(() -> takeFresh(island, again, edits)))
+                .thenCompose(taken -> taken);
     }
 
     private record Claim(long unloadedAt, @Nullable Island fresh, @Nullable String hostedOn) {
@@ -445,6 +535,25 @@ public final class IslandManager {
         }
     }
 
+    /**
+     * Whether a save of this world may be written: false once another server has taken the island, whose copy a
+     * save from here would overwrite. True for worlds that are not islands. Reads the database.
+     */
+    public boolean maySave(String worldName) throws java.sql.SQLException {
+        if (!(storage instanceof SqlStorage sql) || !sql.shared()) {
+            return true;
+        }
+        UUID islandId = islandIdOf(worldName,
+                plugin.conf().getString("world.world-name-prefix", "island_"));
+        if (NOT_ISLAND.equals(islandId)) {
+            islandId = islandIdByStoredName(worldName);
+        }
+        if (islandId == null) {
+            throw new java.sql.SQLException("the island of world " + worldName + " could not be looked up");
+        }
+        return NOT_ISLAND.equals(islandId) || sql.hosts().renewIfHeld(islandId);
+    }
+
     /** Lets another server host the island at once. Call after its world is unloaded here. */
     public void releaseHost(UUID islandId) {
         if (!(storage instanceof SqlStorage sql)) {
@@ -466,6 +575,7 @@ public final class IslandManager {
      * change (a reload of a row read before a later local change would briefly undo that change).
      */
     public void writeIsland(Island island, java.util.function.LongSupplier update) {
+        island.edited();
         DbExecutor db = plugin.db();
         if (db == null) {
             update.getAsLong();
@@ -637,6 +747,31 @@ public final class IslandManager {
      * else: fails with {@link IslandHostedElsewhereException} while another server has it loaded. Completes on
      * the main thread. deleteIsland releases the claim when it finishes.
      */
+    /**
+     * Tells other plugins the island is about to be deleted. Null when the delete may go on, otherwise why a
+     * plugin refused it. Main thread, with this server holding the island.
+     */
+    public @Nullable Reason askDelete(Island island, IslandPreDeleteEvent.Cause cause, @Nullable UUID actor) {
+        IslandPreDeleteEvent event = new IslandPreDeleteEvent(island.id(), island.profileId(), island.worldName(),
+                cause, actor);
+        plugin.getServer().getPluginManager().callEvent(event);
+        if (!event.isCancelled()) {
+            return null;
+        }
+        String why = event.getDenyMessage();
+        return why == null || why.isBlank()
+                ? new Reason("delete.errors.plugin-busy")
+                : new Reason("delete.errors.plugin-refused", "reason", why);
+    }
+
+    /** Gives up a claim taken with {@link #claimForDelete} when the delete does not go ahead. */
+    public void releaseUnusedDeleteClaim(UUID islandId) {
+        Island island = getIsland(islandId);
+        if (island != null && !worlds.isLoaded(island.worldName())) {
+            releaseHost(islandId);
+        }
+    }
+
     public CompletableFuture<Void> claimForDelete(UUID islandId) {
         Island island = getIsland(islandId);
         if (island == null || worlds.isLoaded(island.worldName())) {
@@ -646,6 +781,16 @@ public final class IslandManager {
     }
 
     public CompletableFuture<Void> deleteIsland(UUID islandId) {
+        return deleteIsland(islandId, null, null);
+    }
+
+    /**
+     * As {@link #deleteIsland(UUID)}, first asking other plugins through {@link IslandPreDeleteEvent}; one
+     * that cancels fails the result with a {@link ReasonException} and leaves the island as it was. A null
+     * {@code cause} means the caller already asked (see {@link #askDelete}).
+     */
+    public CompletableFuture<Void> deleteIsland(UUID islandId, @Nullable IslandPreDeleteEvent.Cause cause,
+                                                @Nullable UUID actor) {
         Island island = getIsland(islandId);
         if (island == null) {
             return CompletableFuture.completedFuture(null);
@@ -656,12 +801,17 @@ public final class IslandManager {
         CompletableFuture<?> claimed = worlds.isLoaded(worldName) ? CompletableFuture.completedFuture(null)
                 : claimHost(islandId, false);
         return claimed.thenCompose(c -> onMain(() -> {
+            Reason refused = cause == null ? null : askDelete(island, cause, actor);
+            if (refused != null) {
+                throw new ReasonException(refused);
+            }
             evacuate(worldName, plugin.messages().raw("delete.evicted"));
             return (Void) null;
         })).thenCompose(ignored -> worlds.unloadIsland(worldName, true))   // final save, then a fresh archive
                 .thenCompose(ignored -> runAsyncFuture(() -> {
                     try {
-                        trash.archive(worldName, false);
+                        // what staff delete can always be restored, also with the trash switched off
+                        trash.archive(worldName, cause == IslandPreDeleteEvent.Cause.ADMIN);
                     } catch (Exception e) {
                         throw new RuntimeException("Could not archive the island before deleting it, so "
                                 + "the delete was aborted and the island is untouched: " + e.getMessage(), e);
@@ -679,6 +829,11 @@ public final class IslandManager {
                     byId.remove(islandId);
                     profileToIsland.remove(island.profileId());
                 })
+                .thenCompose(ignored -> onMain(() -> {
+                    plugin.getServer().getPluginManager().callEvent(
+                            new IslandDeleteEvent(islandId, island.profileId(), worldName));
+                    return (Void) null;
+                }))
                 .thenCompose(ignored -> worlds.deleteIsland(worldName).exceptionally(error -> {
                     plugin.getLogger().warning("Island " + islandId + " is deleted, but its world " + worldName
                             + " could not be removed (" + error.getMessage() + "). It is archived in the trash;"
@@ -755,12 +910,40 @@ public final class IslandManager {
 
     /** Move everyone in the named world to the configured spawn/hub. Main thread only. */
     public void evacuate(String worldName, String message) {
+        evacuate(worldName, message, player -> true);
+    }
+
+    /** Whether the island keeps this player out. Roster members and staff with the bypass permission always may enter. */
+    public boolean isBanned(Player player, Island island) {
+        if (!island.isBanned(player.getUniqueId()) || player.hasPermission("royalskyblock.bypass")) {
+            return false;
+        }
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        return profile == null || !profile.isMember(player.getUniqueId());
+    }
+
+    /** Sends the players this island bans to spawn. */
+    public void evacuateBanned(Island island) {
+        evacuate(island.worldName(), plugin.messages().raw("island.guests.banned-you"), player -> isBanned(player, island));
+    }
+
+    /** Sends everyone who is not on the island's roster to spawn. Staff with the bypass permission stay. */
+    public void evacuateVisitors(Island island, String message) {
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        evacuate(island.worldName(), message, player -> !player.hasPermission("royalskyblock.bypass")
+                && (profile == null || !profile.isMember(player.getUniqueId())));
+    }
+
+    private void evacuate(String worldName, String message, java.util.function.Predicate<Player> leaves) {
         World world = plugin.getServer().getWorld(worldName);
         if (world == null || world.getPlayers().isEmpty()) {
             return;
         }
         Location fallback = resolveSpawnLocation();
         for (Player online : new ArrayList<>(world.getPlayers())) {
+            if (!leaves.test(online)) {
+                continue;
+            }
             if (fallback != null) {
                 online.teleport(fallback);
             }
@@ -813,8 +996,7 @@ public final class IslandManager {
 
 
     private CompletableFuture<Void> runAsyncFuture(Runnable runnable) {
-        return CompletableFuture.runAsync(runnable,
-                r -> plugin.getServer().getScheduler().runTaskAsynchronously(plugin, r));
+        return CompletableFuture.runAsync(runnable, plugin.reloadSafe()::async);
     }
 
     private <T> CompletableFuture<T> onMain(Supplier<T> supplier) {
@@ -829,7 +1011,8 @@ public final class IslandManager {
         if (plugin.getServer().isPrimaryThread()) {
             task.run();
         } else {
-            plugin.getServer().getScheduler().runTask(plugin, task);
+            // a lost step would leave the island loading, or being created or deleted, until a restart
+            plugin.reloadSafe().next(task);
         }
         return future;
     }

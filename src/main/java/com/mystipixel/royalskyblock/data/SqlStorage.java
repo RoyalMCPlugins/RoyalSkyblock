@@ -3,10 +3,12 @@ package com.mystipixel.royalskyblock.data;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.Gamemode;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
+import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
 import com.mystipixel.royalcommon.storage.PlayerHandoff;
 import com.mystipixel.royalcommon.storage.SchemaTooNewException;
 import com.mystipixel.royalcommon.storage.SchemaVersion;
@@ -26,7 +28,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.time.Duration;
 import java.util.logging.Level;
@@ -44,7 +48,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 1;
+    static final int SCHEMA_VERSION = 5;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -56,6 +60,7 @@ public final class SqlStorage implements Storage {
     // bank movements run on the server thread, so a lock wait is tried once and then refused, not retried
     private TxRunner bankTx;
     private PlayerHandoff handoff;
+    private DuplicateServerCheck duplicates;
     private IslandHostLock hosts;
     private Duration hostTtl = IslandHostLock.DEFAULT_TTL;
 
@@ -114,6 +119,8 @@ public final class SqlStorage implements Storage {
             migrate();
             this.handoff = new PlayerHandoff(tx, "rsb", settings.serverId(), HANDOFF_STALE);
             handoff.createTable();
+            this.duplicates = new DuplicateServerCheck(tx, "rsb", settings.serverId(), logger);
+            duplicates.createTable();
             this.hosts = new IslandHostLock(tx, settings.serverId(), hostTtl);
             hosts.createTable();
             logger.info("RoyalSkyblock connected to " + type + " storage as server " + settings.serverId() + ".");
@@ -142,6 +149,19 @@ public final class SqlStorage implements Storage {
             if (from < 1) {
                 createTables(c);
             }
+            if (from < 2) {
+                addColumnIfMissing(c, "player_state", "last_reset",
+                        (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL DEFAULT 0");
+            }
+            if (from < 3) {
+                createCoopRuleTables(c);
+            }
+            if (from < 4) {
+                addColumnIfMissing(c, "player_state", "paid_level", (mysql() ? "INT" : "INTEGER") + " NOT NULL DEFAULT 0");
+            }
+            if (from < 5) {
+                addColumnIfMissing(c, "islands", "guests", "TEXT");   // null = none; MySQL allows no default here
+            }
         });
         if (before < SCHEMA_VERSION) {
             logger.info("Database schema migrated from version " + before + " to " + SCHEMA_VERSION + ".");
@@ -158,6 +178,11 @@ public final class SqlStorage implements Storage {
 
     public PlayerHandoff handoff() {
         return handoff;
+    }
+
+    /** Notices another running server with the same server id, such as a copied server folder. */
+    public DuplicateServerCheck duplicates() {
+        return duplicates;
     }
 
     public IslandHostLock hosts() {
@@ -272,6 +297,21 @@ public final class SqlStorage implements Storage {
         addColumnIfMissing(c, "profiles", "version", big + " NOT NULL DEFAULT 0");
     }
 
+    private void createCoopRuleTables(Connection c) throws SQLException {
+        String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String time = (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL";
+        try (Statement s = c.createStatement()) {
+            // what removed members left with their coop (coop.leaving.settlement: forfeit)
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_forfeits (profile_id " + id + ", player_uuid " + id
+                    + ", name " + (mysql() ? "VARCHAR(32)" : "TEXT") + " NOT NULL, removed_at " + time
+                    + ", expires_at " + time + ", claimed_by " + id + " DEFAULT '', PRIMARY KEY (profile_id, player_uuid))");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_kick_votes (profile_id " + id + ", target_uuid " + id
+                    + ", voter_uuid " + id + ", voted_at " + time
+                    + ", PRIMARY KEY (profile_id, target_uuid, voter_uuid))");
+        }
+        createIndexIfMissing(c, "idx_coop_forfeits_expires", "coop_forfeits", "expires_at");
+    }
+
     // ADD COLUMN unless the metadata says it exists. Throws: a half-migrated schema breaks every read, and the
     // schema version must only be stamped once every step worked.
     private void addColumnIfMissing(Connection c, String table, String column, String definition)
@@ -314,7 +354,7 @@ public final class SqlStorage implements Storage {
     // the columns readIsland expects, in one place so every query asks for all of them
     private static final String ISLAND_COLUMNS =
             "id, profile_id, world_name, created_at, radius, level, home_x, home_y, home_z, "
-            + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, version";
+            + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, version, guests";
 
     private @Nullable Island queryIsland(String where, String param) {
         String sql = "SELECT " + ISLAND_COLUMNS + " FROM islands " + where;
@@ -344,6 +384,7 @@ public final class SqlStorage implements Storage {
         island.setPerkLevel(rs.getInt("perk_level"));
         island.setUnloadedAt(rs.getLong("unloaded_at"));
         island.setVersion(rs.getLong("version"));
+        island.loadGuests(rs.getString("guests"));
         return island;
     }
 
@@ -363,8 +404,8 @@ public final class SqlStorage implements Storage {
 
     public boolean insertIsland(Island island) {
         String sql = "INSERT INTO islands (id, profile_id, world_name, created_at, radius, level, home_x, home_y, home_z, "
-                + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, version) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)";
+                + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, guests, version) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, island.id().toString());
             st.setString(2, island.profileId().toString());
@@ -383,6 +424,7 @@ public final class SqlStorage implements Storage {
             st.setInt(15, island.rewardLevel());
             st.setInt(16, island.perkLevel());
             st.setLong(17, island.unloadedAt());
+            st.setString(18, island.serializeGuests());
             st.executeUpdate();
             return true;
         } catch (SQLException e) {
@@ -496,6 +538,11 @@ public final class SqlStorage implements Storage {
     }
 
     // a locked read-modify-write of one serialized map column, so a key set elsewhere meanwhile is kept
+    @Override
+    public long updateIslandGuest(UUID id, UUID player, Island.@Nullable Guest guest) {
+        return mergeIslandColumn(id, "guests", current -> Island.withGuest(current, player, guest), null);
+    }
+
     private long mergeIslandColumn(UUID id, String column, java.util.function.UnaryOperator<String> merge,
                                    @Nullable Integer radius) {
         try {
@@ -825,6 +872,35 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
+    public void renameMember(UUID member, String name) {
+        List<UUID> outdated = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT profile_id FROM profile_members WHERE uuid = ? AND name <> ?")) {
+            st.setString(1, member.toString());
+            st.setString(2, name);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    outdated.add(UUID.fromString(rs.getString(1)));
+                }
+            }
+        } catch (SQLException e) {
+            logger.warning("Could not check the stored name of " + member + ": " + e.getMessage());
+            return;
+        }
+        for (UUID profileId : outdated) {
+            withProfileLocked(profileId, "update the name of " + member, t -> {
+                try (PreparedStatement st = t.connection().prepareStatement(
+                        "UPDATE profile_members SET name = ? WHERE profile_id = ? AND uuid = ?")) {
+                    st.setString(1, name);
+                    st.setString(2, profileId.toString());
+                    st.setString(3, member.toString());
+                    return st.executeUpdate() > 0;
+                }
+            });
+        }
+    }
+
+    @Override
     public boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner) {
         return withProfileLocked(profileId, "transfer ownership to " + newOwner, t -> {
             Connection c = t.connection();
@@ -832,12 +908,12 @@ public final class SqlStorage implements Storage {
                 return false;                               // not on the roster any more: roll back
             }
             setRole(c, profileId, oldOwner, IslandRole.CO_OWNER);
-            try (PreparedStatement st = c.prepareStatement("UPDATE profiles SET owner = ? WHERE id = ?")) {
+            try (PreparedStatement st = c.prepareStatement("UPDATE profiles SET owner = ? WHERE id = ? AND owner = ?")) {
                 st.setString(1, newOwner.toString());
                 st.setString(2, profileId.toString());
-                st.executeUpdate();
+                st.setString(3, oldOwner.toString());
+                return st.executeUpdate() > 0;              // changed hands on another server meanwhile: roll back
             }
-            return true;
         });
     }
 
@@ -878,6 +954,10 @@ public final class SqlStorage implements Storage {
                         + "AND player_uuid NOT IN (SELECT player_uuid FROM coop_payouts WHERE profile_id = ?)")) {
                     st.setString(1, id.toString());
                     st.setString(2, id.toString());
+                    st.executeUpdate();
+                }
+                try (PreparedStatement st = c.prepareStatement("DELETE FROM coop_kick_votes WHERE profile_id = ?")) {
+                    st.setString(1, id.toString());
                     st.executeUpdate();
                 }
                 try (PreparedStatement st = c.prepareStatement("DELETE FROM profiles WHERE id = ?")) {
@@ -1039,9 +1119,8 @@ public final class SqlStorage implements Storage {
                 return true;
             });
         } catch (SQLException e) {
-            logger.severe("Could not finish upgrade " + p.upgradeKey() + " on island " + p.islandId() + ": "
-                    + e.getMessage());
-            return false;
+            throw new StorageException("Could not finish upgrade " + p.upgradeKey() + " on island " + p.islandId()
+                    + ": " + e.getMessage(), e);
         }
     }
 
@@ -1130,8 +1209,8 @@ public final class SqlStorage implements Storage {
                         rs.getDouble("interest_floor")) : null;
             }
         } catch (SQLException e) {
-            logger.severe("Could not load bank account " + accountId + ": " + e.getMessage());
-            return null;
+            // not null: that reads as an empty account, and a payout or a profile delete would act on it
+            throw new StorageException("Could not load bank account " + accountId + ": " + e.getMessage(), e);
         }
     }
 
@@ -1235,16 +1314,208 @@ public final class SqlStorage implements Storage {
         return out;
     }
 
+    @Override
+    public int getPaidLevel(UUID player) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement st = c.prepareStatement("SELECT paid_level FROM player_state WHERE uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not read which level rewards " + player + " already had", e);
+        }
+    }
+
+    @Override
+    public void raisePaidLevel(UUID player, int level) {
+        String sql = "INSERT INTO player_state (uuid, paid_level) VALUES (?,?) " + (mysql()
+                ? "ON DUPLICATE KEY UPDATE paid_level = GREATEST(paid_level, VALUES(paid_level))"
+                : "ON CONFLICT(uuid) DO UPDATE SET paid_level = MAX(paid_level, excluded.paid_level)");
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            st.setString(1, player.toString());
+            st.setInt(2, level);
+            st.executeUpdate();
+        } catch (SQLException e) {
+            logger.warning("Could not store the paid level " + level + " of " + player + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public long getLastIslandReset(UUID player) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement st = c.prepareStatement("SELECT last_reset FROM player_state WHERE uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
+            }
+        } catch (SQLException e) {
+            logger.warning("Could not read the island reset cooldown of " + player + ": " + e.getMessage());
+            return 0L;
+        }
+    }
+
+    @Override
+    public void setLastIslandReset(UUID player, long atMillis) {
+        String sql = mysql()
+                ? "INSERT INTO player_state (uuid, last_reset) VALUES (?,?) ON DUPLICATE KEY UPDATE last_reset=VALUES(last_reset)"
+                : "INSERT INTO player_state (uuid, last_reset) VALUES (?,?) ON CONFLICT(uuid) DO UPDATE SET last_reset=excluded.last_reset";
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            st.setString(1, player.toString());
+            st.setLong(2, atMillis);
+            st.executeUpdate();
+        } catch (SQLException e) {
+            logger.warning("Could not store the island reset cooldown of " + player + ": " + e.getMessage());
+        }
+    }
+
     /** Record a coop payout owed to a player who left or was kicked; see {@link Storage#addCoopPayout}. */
-    public void addCoopPayout(UUID player, UUID fromProfile) {
+    @Override
+    public boolean addCoopPayout(UUID player, UUID fromProfile) {
         String sql = (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE")
                 + " INTO coop_payouts (player_uuid, profile_id) VALUES (?, ?)";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, player.toString());
             st.setString(2, fromProfile.toString());
             st.executeUpdate();
+            return true;
         } catch (SQLException e) {
             logger.severe("Could not record coop payout " + fromProfile + " -> " + player + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public boolean addForfeit(CoopForfeit f) {
+        String columns = "(profile_id, player_uuid, name, removed_at, expires_at, claimed_by) VALUES (?,?,?,?,?,'')";
+        return update("record what " + f.member() + " left on coop " + f.profileId(),
+                "REPLACE INTO coop_forfeits " + columns,
+                f.profileId(), f.member(), f.name(), f.removedAt(), f.expiresAt()) > 0;
+    }
+
+    private static final String FORFEIT_COLUMNS = "profile_id, player_uuid, name, removed_at, expires_at, claimed_by";
+
+    @Override
+    public List<CoopForfeit> getForfeits(UUID profileId) {
+        return queryForfeits("profile_id = ? ORDER BY removed_at", profileId);
+    }
+
+    @Override
+    public List<CoopForfeit> getExpiredForfeits(long now) {
+        return queryForfeits("expires_at <= ?", now);
+    }
+
+    private List<CoopForfeit> queryForfeits(String where, Object param) {
+        List<CoopForfeit> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT " + FORFEIT_COLUMNS + " FROM coop_forfeits WHERE " + where)) {
+            bind(st, param);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    String claimedBy = rs.getString(6);
+                    out.add(new CoopForfeit(UUID.fromString(rs.getString(1)), UUID.fromString(rs.getString(2)),
+                            rs.getString(3), rs.getLong(4), rs.getLong(5),
+                            claimedBy.isEmpty() ? null : UUID.fromString(claimedBy)));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read coop forfeits: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer, @Nullable UUID gone) {
+        if (update("claim what " + member + " left on coop " + profileId, "UPDATE coop_forfeits SET claimed_by = ?"
+                + " WHERE profile_id = ? AND player_uuid = ? AND (claimed_by = '' OR claimed_by = ?)", claimer, profileId,
+                member, gone != null ? gone : "") > 0) {
+            return true;
+        }
+        // theirs already, from a claim that didn't fit in one go
+        return getForfeits(profileId).stream()
+                .anyMatch(f -> f.member().equals(member) && claimer.equals(f.claimedBy()));
+    }
+
+    @Override
+    public boolean removeForfeit(UUID profileId, UUID member) {
+        int removed = update("remove what " + member + " left on coop " + profileId,
+                "DELETE FROM coop_forfeits WHERE profile_id = ? AND player_uuid = ?", profileId, member);
+        if (removed < 0) {
+            throw new StorageException("Could not remove the coop forfeit of " + member, null);
+        }
+        return removed > 0;
+    }
+
+    @Override
+    public boolean addKickVote(UUID profileId, UUID target, UUID voter, long at) {
+        return update("record a vote on coop " + profileId, "REPLACE INTO coop_kick_votes"
+                + " (profile_id, target_uuid, voter_uuid, voted_at) VALUES (?,?,?,?)", profileId, target, voter, at) > 0;
+    }
+
+    @Override
+    public Set<UUID> getKickVotes(UUID profileId, UUID target, long since) {
+        Set<UUID> out = new HashSet<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT voter_uuid FROM coop_kick_votes WHERE profile_id = ? AND target_uuid = ? AND voted_at >= ?")) {
+            bind(st, profileId, target, since);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    out.add(UUID.fromString(rs.getString(1)));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read the votes on coop " + profileId + ": " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void clearKickVotes(UUID profileId, UUID member) {
+        update("clear the votes about " + member, "DELETE FROM coop_kick_votes WHERE profile_id = ?"
+                + " AND (target_uuid = ? OR voter_uuid = ?)", profileId, member, member);
+    }
+
+    @Override
+    public long lastSeen(UUID player) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT updated_at FROM " + handoff.table() + " WHERE uuid = ?")) {
+            bind(st, player);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not read when " + player + " was last online: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean playingElsewhere(UUID player, UUID profileId) {
+        try {
+            return handoff.check(player).status() == PlayerHandoff.Status.ACTIVE_ELSEWHERE
+                    && profileId.equals(getActiveProfile(player));
+        } catch (SQLException e) {
+            throw new StorageException("Could not check where " + player + " is online: " + e.getMessage(), e);
+        }
+    }
+
+    // rows changed, or -1 when it failed (logged)
+    private int update(String what, String sql, Object... params) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            bind(st, params);
+            return st.executeUpdate();
+        } catch (SQLException e) {
+            logger.severe("Could not " + what + ": " + e.getMessage());
+            return -1;
+        }
+    }
+
+    private static void bind(PreparedStatement st, Object... params) throws SQLException {
+        for (int i = 0; i < params.length; i++) {
+            if (params[i] instanceof Long number) {
+                st.setLong(i + 1, number);
+            } else {
+                st.setString(i + 1, params[i].toString());
+            }
         }
     }
 

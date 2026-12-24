@@ -16,7 +16,8 @@ object EcoPlaceholders {
 
     @JvmStatic
     fun register(plugin: RoyalSkyblockPlugin, placeholders: IslandPlaceholders) {
-        for (id in IslandPlaceholders.IDS) {
+        // extensions registered theirs in onEnable, before this runs
+        for (id in (IslandPlaceholders.IDS + plugin.integrations().placeholderIds()).distinct()) {
             PlayerPlaceholder(plugin, id) { player ->
                 // resolve is nullable but eco expects a string
                 placeholders.resolve(player, id) ?: ""

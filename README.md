@@ -19,7 +19,7 @@ islands without a bloated single world.
 | **EcoItems** | Optional. Makes skills/jobs/coins *per-profile* (swapped on profile switch) and enables EcoItems in upgrade/bank item costs. |
 | **PlaceholderAPI** | Optional. Used by command-based currencies (e.g. gems) and placeholders. |
 | **WorldEdit / FastAsyncWorldEdit** | Optional. Enables `.schem` starter islands; without it, a built-in generator makes the starter island (grass platform + a cozy oak hut, pond, crop farm, and tree). |
-| **EconGuard** | Optional. If installed, bank deposits, withdrawals, coop bank activity and interest are reported to its shared audit ledger. See [EconGuard integration](#econguard-integration). |
+| **EconGuard** | Optional. If installed, bank deposits, withdrawals, coop bank activity, interest and coins spent on island upgrades are reported to its shared audit ledger. See [EconGuard integration](#econguard-integration). |
 
 ### Tested eco versions
 
@@ -59,7 +59,7 @@ Settings in one place, text and content split out, the same layout across the Ro
 | `bank.yml` | The built-in bank: levels, max balances, interest, upgrade costs. |
 | `levels.yml` | Island-level block values + scan/auto-recalc tuning + level-up rewards. |
 | `upgrades.yml` | Island upgrades (size / guest limit / coop slots): tiers, costs, wait/skip times. |
-| `gamemodes/*.yml` | One ruleset per gamemode (Solo / Coop / Ironman): display, icon, blocked commands. |
+| `gamemodes/*.yml` | One ruleset per gamemode (Solo / Coop / Ironman): display, icon, blocked features and commands, `pickup-from-others`. |
 | `gui/<category>/*.yml` | One file per menu, grouped into folders: `core`, `profile`, `island`, `coop`, `bank`, `level`. Rows, a filler mask, and slots placed by row/column with click effects. |
 
 Run `/is reload` to reload **all** of the above (config, messages, gamemodes, currencies, upgrades,
@@ -83,7 +83,8 @@ Servers may share one MySQL or MariaDB database. Set on every server:
   server keeps its own copy of the blocks and the plugin warns at startup.
 - `storage.server-id`: a name of your choosing per server (`hub`, `islands-1`). Players see it when an
   island is open somewhere else. Left blank, an id is generated and kept in `server-id.txt`; a copied
-  server folder copies that file too, so give copies their own id.
+  server folder copies that file too, so give copies their own id. Two running servers with the same id
+  are reported in the log.
 
 How it behaves:
 
@@ -120,7 +121,9 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is home` (`/is go`) | Teleport to your island |
 | `/is visit [player]` | Visit an island, or open the visit browser |
 | `/is profile` | Manage profiles (Solo / Coop / Ironman) |
-| `/is invite\|accept\|deny\|kick\|leave\|members` | Coop membership |
+| `/is invite\|accept\|deny\|kick\|leave\|members` | Coop membership. With `coop.kick.mode: vote`, `/is kick <player>` is a vote |
+| `/is chat <message>` | Message the coop members online on this server |
+| `/is claim [player]` | Take what a removed member left with the coop (only with `coop.leaving.settlement: forfeit`) |
 | `/is transfer\|promote\|demote <player>` | Coop ownership / ranks |
 | `/is manage` | Island management (spawns, kick-all, coop) |
 | `/is settings` | Island privacy / visitor settings |
@@ -128,6 +131,8 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is level [recalc]` · `/is top` | Island level + leaderboard |
 | `/bank` | Your bank (personal, and the coop bank on a coop profile) |
 | `/is setspawn` · `/is setguestspawn` · `/is kickall` | Owner island controls |
+| `/is expel <player>` · `/is ban <player>` · `/is unban <player>` | Send a visitor away, or keep them out |
+| `/is trust <player>` · `/is untrust <player>` · `/is guests` | Let a non-member build while a member is around; list bans and trusted players |
 | `/is delete confirm` | Delete your island (sends you to spawn) |
 
 **Admin** (`royalskyblock.admin`)
@@ -137,9 +142,31 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is reload` | Reload all config, messages, and menus |
 | `/is admin status` | Dependency + config health panel (in-game) |
 | `/is admin border <blue\|red\|green\|off>` | Set the island border colour, live |
+| `/is admin info <player>` | Profile, members, island, upgrades and bank balances of a player's active profile |
+| `/is admin tp <player>` | Go to a player's island |
+| `/is admin delete <player> [confirm]` | Move a player's island into the trash |
+| `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
+| `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |
 | `/is admin testworld` | Diagnostic: ASP world round-trip |
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |
+
+## Placeholders
+
+`%royalskyblock_<id>%`, through PlaceholderAPI or in any eco config.
+
+| Id | Value |
+|---|---|
+| `level` · `rank` · `size` · `radius` · `members` · `visitors` | The player's island (`level_raw` for the exact number) |
+| `profile` · `profile_id` · `gamemode` · `role` | The active profile |
+| `bank` · `bank_level` · `bank_cap` · `bank_interest_in` | Personal bank (`bank_raw` for the exact number) |
+| `coop_bank` | Coop bank, 0 off a coop profile (`coop_bank_raw`) |
+| `upgrade_<key>` · `upgrade_<key>_time` | Tier of an upgrade, and the time left while one is in progress (PlaceholderAPI only) |
+| `top_<n>_name` · `top_<n>_level` | Leaderboard places 1 to 10, updated every minute. Need no player in PlaceholderAPI, so they work in holograms |
+| `has_island` · `on_island` · `on_own_island` · `island_level` | `true`/`false` checks, and the level of the island the player stands on |
+
+Extensions can add their own (`Integrations.registerPlaceholder`), as well as `/is` subcommands
+(`Integrations.registerSubcommand`).
 
 ## Permissions
 
@@ -148,7 +175,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `royalskyblock.use` / `.create` / `.home` / `.visit` / `.invite` / `.upgrade` / `.settings` / `.bank` | true | Normal player actions |
 | `royalskyblock.admin` | op | `/is reload`, `/is admin …` |
 | `royalskyblock.bypass` | op | Ignore island build protection / flow limiter |
-| `royalskyblock.gamemode.bypass` | false | Ignore gamemode command rules (e.g. Ironman blocked commands). **Not** given to ops. |
+| `royalskyblock.gamemode.bypass` | false | Ignore gamemode rules (e.g. Ironman blocked commands and item pickup). **Not** given to ops. |
 | `royalskyblock.playmode.bypass` | op | Ignore the per-world gamemode enforcement |
 
 ## EconGuard integration
@@ -167,7 +194,11 @@ How each movement counts in EconGuard's detection:
 - Interest on a personal account is incoming with no counterparty. Coop interest is not reported when
   it is claimed, because no member has it yet; it counts when someone withdraws it.
 
-A failed report never fails the bank action.
+Coins spent on island upgrades are reported too (`skyblock` source): `upgrade` for a tier, `upgrade-skip` for
+skipping its wait, and `upgrade-refund` or `upgrade-skip-refund` when the plugin gives the cost back. Only
+the server's Vault money counts; upgrades paid in gems or another command currency are not reported.
+
+A failed report never fails the bank action or the purchase.
 
 ## Graceful degradation
 
@@ -187,9 +218,10 @@ plugin can call them by reflection without depending on RoyalSkyblock at build t
 hunger, eco progression) right away instead of at the next autosave or quit. Call it after anything
 that moves items or money between players, such as a completed trade, so a crash can't roll one side
 back. It uses the same path as the periodic autosave: captured on the main thread, written on the
-storage thread, and never written over a later save. Calls for the same player within one second fold
-into one save at the end of that second. It returns false if RoyalSkyblock isn't enabled or the player
-has no loaded profile, and can be called from any thread.
+storage thread, and never written over a later save. Several calls in one tick share
+a save on the next tick, and after 40 saves in quick succession a player gets one a second. It
+returns false if RoyalSkyblock isn't enabled or the player has no loaded profile, and can be called
+from any thread.
 
 ```java
 try {
@@ -209,14 +241,89 @@ RoyalSkyblock can call `RoyalSkyblockApi.savePlayerNow` directly.
 `coop` or `ironman`). Both answer from memory only, so they never block, and return null while the
 player's profile is still loading or when the player is not on this server.
 
-### Profile events
+`savePlayerNowAsync(UUID player)` does the same and returns a `CompletableFuture<Boolean>` that
+completes on the main thread with true once a row holding the player's state as it was at the call is
+written, and false when the write failed or there was nothing to save. Use it when something is held
+back until the save is in the store, such as trade escrow.
 
-Two Bukkit events in `com.mystipixel.royalskyblock.api`, both fired on the main thread:
+`hasIslandRights(UUID player, String worldName)` answers whether the player may act as a member in that
+world right now: true outside island worlds, on the island of their active profile when their role may
+build, and for `royalskyblock.bypass`. A coop member who is on another of their profiles is a visitor on
+the coop island (`island.protection.members-need-active-profile`). Use it instead of reading the roster.
 
+`canBuild(UUID player, Location at)` is the protection's own answer for one place, border and trusted
+players included; call it on the main thread.
+
+`islandIn(String worldName)` and `islandOf(UUID player)` return an `IslandInfo` (id,
+profile, world, radius, level, upgrade tiers) or null, and `membersOf(UUID profileId)` the roster with
+each role. These three never wait for the database: something not read yet is null or empty the first time.
+
+`profilesOf(UUID player)` lists every profile a player owns or belongs to (id, name, game mode, owner,
+creation time, whether it is active), oldest first, read on the storage thread.
+
+### Gamemode features (Ironman)
+
+A gamemode file lists `blocked-features` (`trade`, `auctions`, `bazaar`, or any name a plugin uses).
+A plugin fires its own cancellable event wherever the feature starts and registers the class once:
+
+```java
+RoyalSkyblockApi.gate(TradeRequestEvent.class, "trade");
+```
+
+The class must implement `Cancellable` and have a public `Player getPlayer()`. Optional getters:
+`Player getOtherPlayer()` or `UUID getOtherPlayerId()` for a second party, and `String getFeature()`
+to name the feature per event (`auctions.bid`; blocking `auctions` blocks every `auctions.*`).
+RoyalSkyblock cancels the event at LOW priority when either player's active profile blocks the feature
+and tells the acting player why, so the firing plugin stays silent on a cancel.
+`featureBlocked(UUID player, String feature)` is the same check without an event or a message, for
+greying out a button; it also answers true while the player's profile is still loading. A gamemode file without a `blocked-features` list blocks a feature when its
+`blocked-commands` list holds one of the feature's command words.
+
+### Items that stay with the player
+
+An item whose persistent data holds `royalskyblock:keep_across_profiles` (BYTE `1`) is left out of
+every saved profile and stays in the inventory through a profile switch. Tag menu items this way
+instead of listing their slot under `profile.externally-managed-hotbar-slots`.
+
+### Events
+
+Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main thread:
+
+- `ProfilePreSwitchEvent` (cancellable; `getPlayer()`, `getFrom()`, `getTo()`, `getCause()`,
+  `isForced()`, `setDenyMessage(String)`): a switch is about to happen and the old profile is still
+  active. What a plugin puts into the player's inventory here, or in the `InventoryCloseEvent` that
+  follows, is saved with the old profile. Cancel while a write for the player is in flight. A forced
+  switch (the player lost the coop they were on) cannot be cancelled. Not fired on join or quit.
+- `ProfileCreateEvent` (`getProfileId()`, `getOwner()`, `getGamemode()`): a profile was created.
+- `CoopMemberRemoveEvent` (`getProfileId()`, `getIslandId()`, `getMember()`, `getMemberName()`,
+  `getCause()`, `getActor()`, `getSettlement()`): a member left, was kicked, or the coop was deleted.
+  The settlement is `PAYOUT` (the default: they get their things on another profile, see `CoopPayoutEvent`)
+  or `FORFEIT` (`coop.leaving.settlement: forfeit`: the coop keeps them, see the next two events).
+- `CoopForfeitClaimEvent` (`getPlayer()`, `getProfileId()`, `getFormerMember()`): a remaining member
+  claimed what a removed member left behind. Move the former member's data to them. It can fire again after
+  a crash.
+- `CoopForfeitExpireEvent` (`getProfileId()`, `getFormerMember()`): nobody claimed it in time, or the coop
+  was deleted. Delete the former member's data on that profile. Neither event fires if they rejoin first.
+- `CoopPayoutEvent` (`getPlayer()`, `getFromProfile()`, `getToProfile()`): a removed member's savings
+  and items were delivered to their active profile. Move per-member data kept for the coop here. It can
+  fire again after a crash, so the move should be safe to repeat.
+- `CoopMemberJoinEvent` (`getProfileId()`, `getMember()`, `getInviter()`): a player accepted an invite.
+- `IslandCreateEvent` and `IslandLoadEvent` (`getIslandId()`, `getProfileId()`, `getWorld()`): a new island
+  was built, or an island's world is loaded here and ready. A new island fires both.
+- `IslandLevelChangeEvent` (`getIslandId()`, `getProfileId()`, `getOldLevel()`, `getNewLevel()`): a scan
+  gave the island another level.
+- `IslandUpgradeEvent` (`getIslandId()`, `getProfileId()`, `getUpgrade()`, `getOldTier()`, `getNewTier()`):
+  the island reached a higher upgrade tier.
+- `IslandPreDeleteEvent` (cancellable; `getIslandId()`, `getProfileId()`, `getWorldName()`,
+  `getCause()`, `getActor()`, `setDenyMessage(String)`): an island is about to be deleted and its
+  world still exists. Cancel while a write for it is in flight; don't clean up yet, the delete can fail.
+- `IslandDeleteEvent` (`getIslandId()`, `getProfileId()`, `getWorldName()`): the island is gone. Remove
+  per-island data here. A profile delete fires `ProfileDeleteEvent` after it.
 - `ProfileSwitchEvent` (`getPlayer()`, `getFrom()`, `getTo()`, `isJoin()`): the player's active profile
   changed and the new profile's state, eco data included, is loaded. It also fires once on join when
   the profile has loaded, with `getFrom()` null. Drop anything cached per profile here.
-- `ProfileDeleteEvent` (`getProfileId()`, `getOwner()`): a profile and its island were deleted.
+- `ProfileDeleteEvent` (`getProfileId()`, `getOwner()`, `getFormerMembers()`): a profile and its island
+  were deleted. Former members are still owed what they had there: keep their data until `CoopPayoutEvent`.
 
 A plugin without a build dependency can listen by class name with
 `Bukkit.getPluginManager().registerEvent(...)` and read the getters by reflection.

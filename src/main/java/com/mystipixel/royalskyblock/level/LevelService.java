@@ -1,24 +1,24 @@
 package com.mystipixel.royalskyblock.level;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,9 +38,12 @@ public final class LevelService {
 
     private final RoyalSkyblockPlugin plugin;
     private final LevelConfig config;
+    private final ReloadSafeTasks tasks;
 
     // island id to epoch millis of its last completed scan (for the cooldown)
     private final Map<UUID, Long> lastScan = new ConcurrentHashMap<>();
+    // island id to epoch millis of its last turn in the automatic recalculation
+    private final Map<UUID, Long> autoTurns = new HashMap<>();
     // island ids with a scan in flight; never two at once for the same island
     private final java.util.Set<UUID> scanning = ConcurrentHashMap.newKeySet();
     // island id to block counts from its last scan (level breakdown GUI). LRU-capped: evicted entries are
@@ -58,6 +61,12 @@ public final class LevelService {
     public LevelService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
         this.config = new LevelConfig(plugin);
+        this.tasks = new ReloadSafeTasks(plugin);
+    }
+
+    /** Goes on with the scans a reload interrupted. From createTasks(). */
+    public void resumeScans() {
+        tasks.resume();
     }
 
     public void reload() {
@@ -100,6 +109,21 @@ public final class LevelService {
      * (world not loaded, already scanning, or on cooldown).
      */
     public CompletableFuture<Double> recalc(Island island) {
+        return recalc(island, true);
+    }
+
+    /**
+     * Recalculate an island about to unload, when automatic recalculation is on. New levels are not paid out here:
+     * nobody is there to receive them, so the next scan with someone around pays them. Main thread.
+     */
+    public CompletableFuture<Double> recalcBeforeUnload(Island island) {
+        if (config.autoRecalcMinutes() <= 0 || !config.recalcOnUnload()) {
+            return CompletableFuture.completedFuture(island.level());
+        }
+        return recalc(island, false);
+    }
+
+    private CompletableFuture<Double> recalc(Island island, boolean pay) {
         if (scanning.contains(island.id()) || cooldownRemaining(island) > 0) {
             return CompletableFuture.completedFuture(island.level());
         }
@@ -117,21 +141,28 @@ public final class LevelService {
 
         CompletableFuture<Double> result = new CompletableFuture<>();
         gatherSnapshots(world, minCX, maxCX, minCZ, maxCZ)
-                // A reload cancels the gather task and a chunk load may never finish (world unloaded mid-scan); the
-                // timeout routes both through the failure path, which releases the island.
+                // a chunk load may never finish (world unloaded mid-scan); the timeout routes it through the failure
+                // path, which releases the island
                 .orTimeout(SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .thenApplyAsync(snaps -> tally(snaps, cx, cz, r))  // heavy sum off the main thread
                 .thenAccept(totals -> runMain(() -> {             // model write and persist back on main
+                    scanning.remove(island.id());   // first, so a reward that fails can't leave the island locked
                     double level = config.levelFor(totals.points);
+                    double before = island.level();
                     island.setLevel(level);
                     breakdowns.put(island.id(), totals.counts);
                     lastScan.put(island.id(), nowMillis());
                     forgetFinishedCooldowns();
-                    grantLevelUps(island, level);
+                    if (pay) {
+                        grantLevelUps(island, level);
+                    }
                     int rewardLevel = island.rewardLevel();
                     plugin.islands().writeIsland(island,
                             () -> plugin.storage().updateIslandLevel(island.id(), level, rewardLevel));
-                    scanning.remove(island.id());
+                    if (level != before) {
+                        Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.IslandLevelChangeEvent(
+                                island.id(), island.profileId(), before, level));
+                    }
                     result.complete(level);
                 }))
                 .exceptionally(error -> {
@@ -155,6 +186,21 @@ public final class LevelService {
         if (to <= from) {
             return;
         }
+        if (profile != null && config.rewardsPerPlayer()) {
+            try {
+                from = Math.max(from, paidOnAnyProfile(profile.owner()));
+            } catch (StorageException e) {
+                plugin.getLogger().warning(e.getMessage() + "; tried again at the next scan.");
+                return;
+            }
+        }
+        if (profile != null && paysOwner(from, to)
+                && !profile.id().equals(plugin.profiles().peekActiveProfileId(profile.owner()))) {
+            return;   // it would land on the profile the owner is on now; a later scan pays
+        }
+        if (profile != null && hasEffects(from, to) && profile.members().stream().noneMatch(m -> playing(profile, m.uuid()))) {
+            return;   // effects need someone to land on; a later scan pays
+        }
         String owner = profile == null ? "" : ownerName(profile);
         for (int lvl = from + 1; lvl <= to; lvl++) {
             // chains run per online member (an effect targets a player); the commands below address the owner by
@@ -162,7 +208,7 @@ public final class LevelService {
             if (!com.mystipixel.royalskyblock.libreforge.LevelRewardChains.isEmpty() && profile != null) {
                 for (var member : profile.members()) {
                     Player online = Bukkit.getPlayer(member.uuid());
-                    if (online != null) {
+                    if (online != null && playing(profile, member.uuid())) {
                         com.mystipixel.royalskyblock.libreforge.LevelRewardChains.run(online, island, lvl);
                     }
                 }
@@ -185,7 +231,43 @@ public final class LevelService {
             profile.setRewardLevel(to);
             plugin.profiles().writeProfile(profile, () -> plugin.storage().updateProfileRewardLevel(profile.id(), to));
         }
+        if (profile != null && config.rewardsPerPlayer()) {
+            plugin.writeAsync(() -> plugin.storage().raisePaidLevel(profile.owner(), to));
+        }
         notifyMembers(profile, island, to);
+    }
+
+    // the profiles' own markers count too: they were paid before the server switched to rewards-per: player
+    private int paidOnAnyProfile(UUID owner) {
+        int paid = plugin.storage().getPaidLevel(owner);
+        for (Profile owned : plugin.storage().getProfilesByOwner(owner)) {
+            paid = Math.max(paid, owned.rewardLevel());
+        }
+        return paid;
+    }
+
+    private boolean playing(Profile profile, UUID member) {
+        return Bukkit.getPlayer(member) != null
+                && profile.id().equals(plugin.profiles().loadedActiveProfileId(member));
+    }
+
+    private static boolean hasEffects(int from, int to) {
+        for (int level = from + 1; level <= to; level++) {
+            if (com.mystipixel.royalskyblock.libreforge.LevelRewardChains.has(level)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean paysOwner(int from, int to) {
+        for (int level = from + 1; level <= to; level++) {
+            List<String> commands = config.rewardsFor(level);
+            if (commands != null && commands.stream().anyMatch(command -> command.contains("%owner%"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void notifyMembers(Profile profile, Island island, int level) {
@@ -208,32 +290,35 @@ public final class LevelService {
     }
 
     /**
-     * Recalc the islands players are standing on, up to {@code max-per-cycle}, skipping any on cooldown or
-     * already scanning. Other islands keep their stored level.
+     * Recalc the loaded islands of online players, up to {@code max-per-cycle}, those that waited longest first,
+     * skipping any on cooldown or already scanning. Other islands keep their stored level.
      */
     public void autoRecalcActiveIslands() {
-        int max = config.autoRecalcMaxPerCycle();
-        Set<UUID> seen = new HashSet<>();
-        int done = 0;
+        Map<UUID, Island> candidates = new LinkedHashMap<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (done >= max) {
-                break;
-            }
             UUID activeProfile = plugin.profiles().getActiveProfileId(player.getUniqueId());
             if (activeProfile == null) {
                 continue;
             }
             Island island = plugin.islands().getIslandByProfile(activeProfile);
-            if (island == null || !seen.add(island.id())) {
-                continue;
+            if (island != null && Bukkit.getWorld(island.worldName()) != null) {
+                candidates.putIfAbsent(island.id(), island);
             }
-            if (Bukkit.getWorld(island.worldName()) == null
-                    || cooldownRemaining(island) > 0 || isScanning(island)) {
-                continue;
-            }
-            recalc(island);
-            done++;
         }
+        autoTurns.keySet().retainAll(candidates.keySet());
+        candidates.values().removeIf(island -> cooldownRemaining(island) > 0 || isScanning(island));
+        for (UUID id : longestWaiting(candidates.keySet(), autoTurns, config.autoRecalcMaxPerCycle())) {
+            autoTurns.put(id, nowMillis());
+            recalc(candidates.get(id));
+        }
+    }
+
+    // up to max ids, those without a turn yet first, then by oldest turn
+    static List<UUID> longestWaiting(java.util.Collection<UUID> ids, Map<UUID, Long> turns, int max) {
+        return ids.stream()
+                .sorted(java.util.Comparator.comparingLong(id -> turns.getOrDefault(id, 0L)))
+                .limit(max)
+                .toList();
     }
 
     private CompletableFuture<List<ChunkSnapshot>> gatherSnapshots(World world, int minCX, int maxCX, int minCZ, int maxCZ) {
@@ -253,37 +338,32 @@ public final class LevelService {
         AtomicInteger remaining = new AtomicInteger(coords.size());
         int perTick = config.chunksPerTick();
 
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                for (int n = 0; n < perTick && index.get() < coords.size(); n++) {
-                    int[] c = coords.get(index.getAndIncrement());
-                    // gen=false: never generate new terrain just to weigh it
-                    world.getChunkAtAsync(c[0], c[1], false).thenAccept(chunk -> {
-                        try {
-                            if (chunk != null) {
-                                // includeMaxBlockY=true (needed for getHighestBlockYAt); no biome/temp data.
-                                snaps.add(chunk.getChunkSnapshot(true, false, false));
-                            }
-                        } catch (Throwable ignored) {
-                            // snapshot failed for this chunk, count it as empty
-                        } finally {
-                            if (remaining.decrementAndGet() == 0) {
-                                done.complete(snaps);
-                            }
+        tasks.everyTick(() -> {
+            for (int n = 0; n < perTick && index.get() < coords.size(); n++) {
+                int[] c = coords.get(index.getAndIncrement());
+                // gen=false: never generate new terrain just to weigh it
+                world.getChunkAtAsync(c[0], c[1], false).thenAccept(chunk -> {
+                    try {
+                        if (chunk != null) {
+                            // includeMaxBlockY=true (needed for getHighestBlockYAt); no biome/temp data.
+                            snaps.add(chunk.getChunkSnapshot(true, false, false));
                         }
-                    }).exceptionally(ex -> {
+                    } catch (Throwable ignored) {
+                        // snapshot failed for this chunk, count it as empty
+                    } finally {
                         if (remaining.decrementAndGet() == 0) {
                             done.complete(snaps);
                         }
-                        return null;
-                    });
-                }
-                if (index.get() >= coords.size()) {
-                    cancel(); // all loads launched; completions finish the future
-                }
+                    }
+                }).exceptionally(ex -> {
+                    if (remaining.decrementAndGet() == 0) {
+                        done.complete(snaps);
+                    }
+                    return null;
+                });
             }
-        }.runTaskTimer(plugin, 0L, 1L);
+            return index.get() >= coords.size();   // all loads launched; completions finish the future
+        });
         return done;
     }
 
@@ -329,7 +409,7 @@ public final class LevelService {
         if (Bukkit.isPrimaryThread()) {
             runnable.run();
         } else {
-            Bukkit.getScheduler().runTask(plugin, runnable);
+            tasks.next(runnable);
         }
     }
 

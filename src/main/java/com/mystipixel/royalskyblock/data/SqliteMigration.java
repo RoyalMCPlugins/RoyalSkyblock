@@ -133,6 +133,9 @@ public final class SqliteMigration {
                 if (columns.contains("guest_home")) {
                     island.loadGuestHome(rs.getString("guest_home"));
                 }
+                if (columns.contains("guests")) {
+                    island.loadGuests(rs.getString("guests"));
+                }
                 if (columns.contains("upgrades")) {
                     island.loadUpgrades(rs.getString("upgrades"));
                 }
@@ -168,7 +171,11 @@ public final class SqliteMigration {
                 || got.rewardLevel() != expected.rewardLevel()
                 || got.perkLevel() != expected.perkLevel()
                 || got.unloadedAt() != expected.unloadedAt()
-                || !got.upgrades().equals(expected.upgrades())) {
+                || !got.upgrades().equals(expected.upgrades())
+                || !java.util.Set.copyOf(got.guests(Island.GuestStatus.BANNED))
+                        .equals(java.util.Set.copyOf(expected.guests(Island.GuestStatus.BANNED)))
+                || !java.util.Set.copyOf(got.guests(Island.GuestStatus.TRUSTED))
+                        .equals(java.util.Set.copyOf(expected.guests(Island.GuestStatus.TRUSTED)))) {
             problems.add("island " + expected.id() + " read back different from the source");
         }
     }

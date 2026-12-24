@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -164,6 +165,23 @@ class SqlStorageSharedTest {
         profile.putMember(new ProfileMember(owner, "owner", IslandRole.OWNER, 1L));
         assertTrue(storage.insertProfile(profile));
         return profile;
+    }
+
+    @Test
+    void theIslandResetTimeIsSharedAndKeepsTheActiveProfile() {
+        SqlStorage a = open("reset-a");
+        SqlStorage b = open("reset-b");
+        UUID player = UUID.randomUUID();
+        UUID profile = UUID.randomUUID();
+        assertEquals(0L, a.getLastIslandReset(player));
+
+        a.setActiveProfile(player, profile);
+        a.setLastIslandReset(player, 1234L);
+        assertEquals(1234L, b.getLastIslandReset(player));
+        assertEquals(profile, b.getActiveProfile(player));
+
+        b.setActiveProfile(player, UUID.randomUUID());
+        assertEquals(1234L, a.getLastIslandReset(player));
     }
 
     @Test
@@ -342,6 +360,10 @@ class SqlStorageSharedTest {
         assertTrue(read.version() > before);
         // someone no longer on the roster can't be made owner, and nothing changes
         assertFalse(a.transferOwner(profile.id(), UUID.randomUUID(), heir.uuid()));
+        // owner is not the owner any more: a server with an old roster must not take it from the heir
+        assertFalse(a.transferOwner(profile.id(), owner, owner));
+        assertEquals(heir.uuid(), a.getProfile(profile.id()).owner());
+        assertEquals(IslandRole.OWNER, a.getProfile(profile.id()).roleOf(heir.uuid()));
         assertEquals(heir.uuid(), a.getProfile(profile.id()).owner());
     }
 
@@ -460,6 +482,94 @@ class SqlStorageSharedTest {
     }
 
     @Test
+    void aSaveIsRefusedOnceAnotherServerHostsTheIsland() throws Exception {
+        SqlStorage a = open("a", java.time.Duration.ofMillis(500));
+        SqlStorage b = open("b", java.time.Duration.ofMillis(500));
+        UUID island = UUID.randomUUID();
+        assertFalse(a.hosts().renewIfHeld(island), "never claimed");
+        assertEquals(null, a.hosts().holderOf(island), "asking claims nothing");
+        assertTrue(a.hosts().tryAcquireOrRenew(island));
+        assertTrue(a.hosts().renewIfHeld(island));
+        assertFalse(b.hosts().renewIfHeld(island));
+        Thread.sleep(900);
+        assertTrue(a.hosts().renewIfHeld(island), "lapsed, but nobody took it");
+        assertFalse(b.hosts().tryAcquireOrRenew(island), "and asking renewed it");
+        Thread.sleep(900);
+        assertTrue(b.hosts().tryAcquireOrRenew(island));
+        assertFalse(a.hosts().renewIfHeld(island));
+        b.hosts().release(island);
+        assertFalse(a.hosts().renewIfHeld(island), "b saved a newer copy before it let go");
+    }
+
+    @Test
+    void aNewNameReachesEveryRosterAndNobodyElse() {
+        SqlStorage a = open("a");
+        UUID player = UUID.randomUUID();
+        Profile own = newProfile(a, player);
+        Profile coop = newProfile(a, UUID.randomUUID());
+        a.addMember(coop.id(), new ProfileMember(player, "Old", IslandRole.CO_OWNER, 2L), 5);
+        String owner = a.getProfile(coop.id()).member(coop.owner()).name();
+        long version = a.getProfile(coop.id()).version();
+        a.renameMember(player, "New");
+        assertEquals("New", a.getProfile(own.id()).member(player).name());
+        assertEquals("New", a.getProfile(coop.id()).member(player).name());
+        assertEquals(IslandRole.CO_OWNER, a.getProfile(coop.id()).roleOf(player));
+        assertEquals(owner, a.getProfile(coop.id()).member(coop.owner()).name());
+        assertEquals(version + 1, a.getProfile(coop.id()).version(), "other servers reload the roster");
+        a.renameMember(player, "New");
+        assertEquals(version + 1, a.getProfile(coop.id()).version(), "nothing written when it is current");
+    }
+
+    @Test
+    void aBankThatCannotBeReadIsNotAnEmptyOne() throws Exception {
+        SqlStorage a = open("a");
+        assertEquals(null, a.getBankAccount("p:none"));
+        try (java.sql.Connection c = a.dataSource().getConnection(); java.sql.Statement st = c.createStatement()) {
+            st.executeUpdate("ALTER TABLE bank_accounts RENAME TO bank_accounts_gone");
+        }
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(StorageException.class, () -> a.getBankAccount("p:none"));
+        } finally {
+            try (java.sql.Connection c = a.dataSource().getConnection(); java.sql.Statement st = c.createStatement()) {
+                st.executeUpdate("ALTER TABLE bank_accounts_gone RENAME TO bank_accounts");
+            }
+        }
+    }
+
+    @Test
+    void thePaidLevelOnlyRisesAndKeepsTheResetTime() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(0, a.getPaidLevel(player));
+        a.setLastIslandReset(player, 77L);
+        a.raisePaidLevel(player, 12);
+        b.raisePaidLevel(player, 5);
+        assertEquals(12, b.getPaidLevel(player));
+        assertEquals(77L, b.getLastIslandReset(player));
+    }
+
+    @Test
+    void bansAndTrustFromTwoServersMerge() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        Island island = newIsland(a);
+        UUID banned = UUID.randomUUID();
+        UUID trusted = UUID.randomUUID();
+        assertFalse(a.getIsland(island.id()).isBanned(banned));
+        a.updateIslandGuest(island.id(), banned, new Island.Guest(banned, "Bad", Island.GuestStatus.BANNED, null));
+        b.updateIslandGuest(island.id(), trusted, new Island.Guest(trusted, ".Bed:rock", Island.GuestStatus.TRUSTED, island.profileId()));
+        Island read = a.getIsland(island.id());
+        assertTrue(read.isBanned(banned));
+        assertEquals(island.profileId(), read.trustedProfile(trusted));
+        assertEquals(null, read.trustedProfile(banned));
+        assertEquals(".Bed:rock", read.guests(Island.GuestStatus.TRUSTED).get(0).name());
+        b.updateIslandGuest(island.id(), banned, null);
+        assertFalse(a.getIsland(island.id()).isBanned(banned));
+        assertEquals(island.profileId(), a.getIsland(island.id()).trustedProfile(trusted));
+    }
+
+    @Test
     void renewAllReportsLostIslands() throws Exception {
         SqlStorage a = open("a", java.time.Duration.ofMillis(500));
         SqlStorage b = open("b", java.time.Duration.ofMillis(500));
@@ -496,5 +606,68 @@ class SqlStorageSharedTest {
         a.handoff().markActive(player);
         assertEquals(com.mystipixel.royalcommon.storage.PlayerHandoff.Status.SINGLE_SERVER,
                 open("b").handoff().awaitSaved(player, java.time.Duration.ofSeconds(5)).status());
+    }
+
+    @Test
+    void aForfeitGoesToOneClaimerOnly() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID coop = UUID.randomUUID();
+        UUID gone = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        assertFalse(a.claimForfeit(coop, gone, first, null), "nothing recorded yet");
+        assertTrue(a.addForfeit(new CoopForfeit(coop, gone, "Gone", 10, 500, null)));
+        assertEquals(List.of(new CoopForfeit(coop, gone, "Gone", 10, 500, null)), b.getForfeits(coop));
+
+        assertTrue(a.claimForfeit(coop, gone, first, null));
+        assertFalse(b.claimForfeit(coop, gone, second, null), "someone else has it");
+        assertTrue(b.claimForfeit(coop, gone, first, null), "the claimer may finish on another server");
+
+        assertTrue(b.claimForfeit(coop, gone, second, first), "the first claimer left the coop");
+        assertFalse(a.claimForfeit(coop, gone, first, null));
+
+        assertTrue(a.getExpiredForfeits(499).isEmpty());
+        assertEquals(1, a.getExpiredForfeits(500).size());
+        assertTrue(a.removeForfeit(coop, gone));
+        assertFalse(b.removeForfeit(coop, gone), "only one server removes it");
+    }
+
+    @Test
+    void kickVotesCountOncePerVoterAndLapse() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID coop = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+        UUID one = UUID.randomUUID();
+        UUID two = UUID.randomUUID();
+        assertTrue(a.addKickVote(coop, target, one, 100));
+        assertTrue(a.addKickVote(coop, target, one, 200));
+        assertTrue(b.addKickVote(coop, target, two, 300));
+        assertEquals(java.util.Set.of(one, two), a.getKickVotes(coop, target, 200));
+        assertEquals(java.util.Set.of(two), a.getKickVotes(coop, target, 201));
+        a.clearKickVotes(coop, two);
+        assertEquals(java.util.Set.of(one), b.getKickVotes(coop, target, 0));
+        a.clearKickVotes(coop, target);
+        assertTrue(b.getKickVotes(coop, target, 0).isEmpty());
+    }
+
+    @Test
+    void lastSeenComesFromAnyServer() throws Exception {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(0, a.lastSeen(player));
+        long before = System.currentTimeMillis();
+        b.handoff().markActive(player);
+        assertTrue(Math.abs(a.lastSeen(player) - before) < 60_000);
+
+        UUID coop = UUID.randomUUID();
+        assertFalse(a.playingElsewhere(player, coop), "online there, on another profile");
+        b.setActiveProfile(player, coop);
+        assertTrue(a.playingElsewhere(player, coop));
+        assertFalse(b.playingElsewhere(player, coop), "that is this server");
+        b.handoff().markSaved(player);
+        assertFalse(a.playingElsewhere(player, coop), "they quit");
     }
 }

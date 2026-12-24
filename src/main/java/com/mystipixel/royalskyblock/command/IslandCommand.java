@@ -1,6 +1,8 @@
 package com.mystipixel.royalskyblock.command;
 
+import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.api.Integrations;
 import com.mystipixel.royalskyblock.config.ContentSplitter;
 import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.data.StorageException;
@@ -10,15 +12,20 @@ import com.mystipixel.royalskyblock.island.IslandHostedElsewhereException;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.listener.CommandGateListener;
 import com.mystipixel.royalskyblock.message.Reason;
+import com.mystipixel.royalskyblock.profile.ProfileManager;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.util.Text;
+import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -29,6 +36,9 @@ import java.util.logging.Level;
  * {@code /is profile} manages the profiles themselves. Player-facing text comes from lang.yml.
  */
 public final class IslandCommand {
+
+    // per list, so an island's row stays small
+    private static final int MAX_GUESTS = 100;
 
     private final RoyalSkyblockPlugin plugin;
 
@@ -140,10 +150,42 @@ public final class IslandCommand {
             handleHome(player);
             return;
         }
-        UUID targetActive = plugin.profiles().peekActiveProfileId(targetId);
+        DbExecutor db = plugin.db();
+        if (db == null) {
+            visit(player, targetName, plugin.profiles().peekActiveProfileId(targetId));
+            return;
+        }
+        // an offline player's profile and island may have to be read first
+        db.submit("find the island of " + targetId, () -> {
+            UUID active = plugin.profiles().peekActiveProfileId(targetId);
+            return new Visited(active, active == null ? null : plugin.storage().getIslandByProfile(active));
+        }).whenCompleteAsync((found, error) -> {
+            if (org.bukkit.Bukkit.getPlayer(player.getUniqueId()) != player) {   // gone, or relogged since
+                return;
+            }
+            if (error != null) {
+                plugin.getLogger().warning("Could not find the island of " + targetName + ": " + error.getMessage());
+                plugin.messages().send(player, "visit.failed", "player", targetName, "error", rootMessage(error));
+                return;
+            }
+            if (found.island() != null) {
+                plugin.islands().preloaded(found.island());
+            }
+            visit(player, targetName, found.profile());
+        }, db.mainThread());
+    }
+
+    private record Visited(@Nullable UUID profile, @Nullable Island island) {
+    }
+
+    private void visit(Player player, String targetName, @Nullable UUID targetActive) {
         Island island = targetActive == null ? null : plugin.islands().getIslandByProfile(targetActive);
         if (island == null) {
             plugin.messages().send(player, "visit.no-target-island", "player", targetName);
+            return;
+        }
+        if (plugin.islands().isBanned(player, island)) {
+            plugin.messages().send(player, "visit.banned", "player", targetName);
             return;
         }
         // a private island only admits its own profile members
@@ -208,16 +250,24 @@ public final class IslandCommand {
             plugin.messages().send(player, "island.no-permission-manage");
             return;
         }
+        Reason tooSoon = plugin.resetCooldown().refusal(player);
+        if (tooSoon != null) {
+            plugin.messages().send(player, "delete.failed", "error", plugin.messages().raw(tooSoon));
+            return;
+        }
         if (args.length < 2 || !args[1].equalsIgnoreCase("confirm")) {
             plugin.messages().sendPlain(player, "delete.warning");
             plugin.messages().sendPlain(player, "delete.confirm-hint");
             return;
         }
         plugin.messages().send(player, "delete.deleting");
-        plugin.islands().deleteIsland(island.id()).whenComplete((ignored, error) -> onMain(() -> {
+        plugin.islands().deleteIsland(island.id(),
+                com.mystipixel.royalskyblock.api.IslandPreDeleteEvent.Cause.ISLAND_DELETE, player.getUniqueId())
+                .whenComplete((ignored, error) -> onMain(() -> {
             if (error != null) {
                 plugin.messages().send(player, "delete.failed", "error", rootMessage(error));
             } else {
+                plugin.resetCooldown().start(player.getUniqueId());
                 plugin.messages().send(player, "delete.deleted");
             }
         }));
@@ -238,6 +288,10 @@ public final class IslandCommand {
     }
 
     void profileList(Player player) {
+        plugin.profiles().whenListed(player, () -> showProfiles(player));
+    }
+
+    private void showProfiles(Player player) {
         List<Profile> profiles = plugin.profiles().getProfiles(player.getUniqueId());
         UUID active = plugin.profiles().getActiveProfileId(player.getUniqueId());
         int max = plugin.conf().getInt("profiles.max-profiles", 3);
@@ -284,7 +338,11 @@ public final class IslandCommand {
             plugin.messages().send(player, "profile.switch-usage");
             return;
         }
-        Profile target = findProfile(player, args[2], "switch");
+        plugin.profiles().whenListed(player, () -> switchTo(player, args[2]));
+    }
+
+    private void switchTo(Player player, String query) {
+        Profile target = findProfile(player, query, "switch");
         if (target == null) {
             return;
         }
@@ -303,7 +361,11 @@ public final class IslandCommand {
             plugin.messages().send(player, "profile.delete-usage");
             return;
         }
-        Profile target = findProfile(player, args[2], "delete");
+        plugin.profiles().whenListed(player, () -> deleteProfile(player, args[2]));
+    }
+
+    private void deleteProfile(Player player, String query) {
+        Profile target = findProfile(player, query, "delete");
         if (target == null) {
             return;
         }
@@ -422,6 +484,149 @@ public final class IslandCommand {
         plugin.messages().send(player, "island.kicked-guests", "count", String.valueOf(kicked));
     }
 
+    // the island the sender manages, or null after telling them why not
+    private @Nullable Island managedIsland(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
+            return null;
+        }
+        UUID active = plugin.profiles().getActiveProfileId(player.getUniqueId());
+        Island island = active == null ? null : plugin.islands().getIslandByProfile(active);
+        if (island == null) {
+            plugin.messages().send(player, "home.no-island");
+            return null;
+        }
+        if (!isIslandManager(player, island)) {
+            plugin.messages().send(player, "island.no-permission-manage");
+            return null;
+        }
+        return island;
+    }
+
+    void handleExpel(CommandSender sender, String[] args) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        if (args.length < 2) {
+            plugin.messages().send(sender, "island.guests.usage", "command", "expel");
+            return;
+        }
+        Player target = plugin.getServer().getPlayerExact(args[1]);
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        if (target == null || !target.getWorld().getName().equals(island.worldName())
+                || target.hasPermission("royalskyblock.bypass")) {
+            plugin.messages().send(sender, "island.guests.not-here", "player", args[1]);
+            return;
+        }
+        if (profile != null && profile.isMember(target.getUniqueId())) {
+            plugin.messages().send(sender, "island.guests.is-member", "player", target.getName());
+            return;
+        }
+        plugin.islands().sendToSpawn(target);
+        plugin.messages().send(target, "island.guests.expelled-you");
+        plugin.messages().send(sender, "island.guests.expelled", "player", target.getName());
+    }
+
+    /** {@code /is ban} and {@code /is trust}. */
+    void handleAddGuest(CommandSender sender, String[] args, Island.GuestStatus status) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        boolean ban = status == Island.GuestStatus.BANNED;
+        if (args.length < 2) {
+            plugin.messages().send(sender, "island.guests.usage", "command", ban ? "ban" : "trust");
+            return;
+        }
+        org.bukkit.OfflinePlayer target = knownPlayer(args[1]);
+        if (target == null) {
+            plugin.messages().send(sender, "island.guests.unknown-player", "player", args[1]);
+            return;
+        }
+        UUID id = target.getUniqueId();
+        String name = target.getName() != null ? target.getName() : args[1];
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        if (profile == null || profile.isMember(id)) {
+            plugin.messages().send(sender, "island.guests.is-member", "player", name);
+            return;
+        }
+        if (!ban && !plugin.conf().getBoolean("island.trust.enabled", true)) {
+            plugin.messages().send(sender, "island.guests.trust-disabled");
+            return;
+        }
+        if (!ban && profile.gamemode() == Gamemode.IRONMAN) {
+            plugin.messages().send(sender, "island.guests.trust-ironman");
+            return;
+        }
+        UUID trustedOn = ban ? null : plugin.profiles().peekActiveProfileId(id);
+        if (!ban && trustedOn == null) {
+            plugin.messages().send(sender, "island.guests.unknown-player", "player", name);
+            return;
+        }
+        // trusting again moves the trust to the profile they are on now
+        if (ban ? island.isBanned(id) : java.util.Objects.equals(island.trustedProfile(id), trustedOn)) {
+            plugin.messages().send(sender, ban ? "island.guests.already-banned" : "island.guests.already-trusted",
+                    "player", name);
+            return;
+        }
+        if (island.guests(status).size() >= MAX_GUESTS) {
+            plugin.messages().send(sender, "island.guests.list-full", "max", String.valueOf(MAX_GUESTS));
+            return;
+        }
+        Island.Guest guest = new Island.Guest(id, name, status, trustedOn);
+        island.setGuest(guest);
+        plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandGuest(island.id(), id, guest));
+        plugin.messages().send(sender, ban ? "island.guests.banned" : "island.guests.trusted", "player", name);
+        if (ban) {
+            plugin.islands().evacuateBanned(island);
+        } else if (target.getPlayer() != null) {
+            plugin.messages().send(target.getPlayer(), "island.guests.trusted-you", "player", sender.getName());
+        }
+    }
+
+    /** {@code /is unban} and {@code /is untrust}. By the name on the list, which works after a rename too. */
+    void handleRemoveGuest(CommandSender sender, String[] args, Island.GuestStatus status) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        boolean ban = status == Island.GuestStatus.BANNED;
+        if (args.length < 2) {
+            plugin.messages().send(sender, "island.guests.usage", "command", ban ? "unban" : "untrust");
+            return;
+        }
+        org.bukkit.OfflinePlayer known = knownPlayer(args[1]);
+        Island.Guest guest = island.guests(status).stream()
+                .filter(g -> known != null && g.player().equals(known.getUniqueId()) || g.name().equalsIgnoreCase(args[1]))
+                .findFirst().orElse(null);
+        if (guest == null) {
+            plugin.messages().send(sender, ban ? "island.guests.not-banned" : "island.guests.not-trusted",
+                    "player", args[1]);
+            return;
+        }
+        island.removeGuest(guest.player());
+        plugin.islands().writeIsland(island,
+                () -> plugin.storage().updateIslandGuest(island.id(), guest.player(), null));
+        plugin.messages().send(sender, ban ? "island.guests.unbanned" : "island.guests.untrusted",
+                "player", guest.name());
+    }
+
+    void handleGuests(CommandSender sender) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        for (Island.GuestStatus status : Island.GuestStatus.values()) {
+            List<Island.Guest> listed = island.guests(status);
+            String names = listed.isEmpty() ? plugin.messages().raw("island.guests.none")
+                    : String.join(", ", listed.stream().map(Island.Guest::name).toList());
+            plugin.messages().sendPlain(sender, status == Island.GuestStatus.BANNED
+                    ? "island.guests.list-banned" : "island.guests.list-trusted",
+                    "count", String.valueOf(listed.size()), "players", names);
+        }
+    }
+
     private boolean isIslandManager(Player player, Island island) {
         Profile profile = plugin.profiles().getProfile(island.profileId());
         if (profile == null) {
@@ -497,7 +702,7 @@ public final class IslandCommand {
             // straight onto the coop
             Profile joined = result.profile();
             plugin.messages().send(player, "coop.accepted-switching", "profile", joined.name());
-            plugin.profiles().switchProfile(player, joined.id()).whenComplete((ok, error) -> onMain(() -> {
+            plugin.profiles().switchToJoined(player, joined.id()).whenComplete((ok, error) -> onMain(() -> {
                 if (error != null) {
                     plugin.messages().send(player, "profile.switch-failed", "error", rootMessage(error));
                 }
@@ -532,15 +737,62 @@ public final class IslandCommand {
             plugin.messages().send(player, "coop.kick-usage");
             return;
         }
-        Player target = plugin.getServer().getPlayerExact(args[1]);
-        Reason error = plugin.profiles().kick(player, args[1]);
-        if (error != null) {
-            plugin.messages().send(player, "coop.kick-error", "error", plugin.messages().raw(error));
+        kickMember(plugin, player, args[1]);
+    }
+
+    /**
+     * Kicks a coop member, or votes for it, and tells both players what happened. Shared with the member menu.
+     *
+     * @return whether the member is gone
+     */
+    public static boolean kickMember(RoyalSkyblockPlugin plugin, Player player, String name) {
+        Player target = plugin.getServer().getPlayerExact(name);
+        UUID coop = plugin.profiles().getActiveProfileId(player.getUniqueId());
+        ProfileManager.KickResult result = plugin.profiles().kick(player, name);
+        if (result.error() != null) {
+            plugin.messages().send(player, "coop.kick-error", "error", plugin.messages().raw(result.error()));
+        } else if (!result.removed()) {
+            plugin.messages().send(player, "coop.vote-counted", "player", name,
+                    "votes", String.valueOf(result.votes()), "needed", String.valueOf(result.needed()));
+        } else {
+            plugin.messages().send(player, "coop.kicked", "player", name);
+            if (target != null && coop != null) {
+                plugin.profiles().tellRemoved(target, coop);
+            }
+        }
+        return result.removed();
+    }
+
+    /** {@code /is claim}: what removed members left with the coop, or claim one member's things. */
+    void handleClaim(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
             return;
         }
-        plugin.messages().send(player, "coop.kicked", "player", args[1]);
-        if (target != null) {
-            plugin.messages().send(target, "coop.you-were-kicked");
+        if (args.length >= 2) {
+            Reason error = plugin.profiles().forfeits().claim(player, args[1]);
+            if (error != null) {
+                plugin.messages().send(player, "coop.claim.error", "error", plugin.messages().raw(error));
+            }
+            return;
+        }
+        List<CoopForfeit> waiting;
+        try {
+            waiting = plugin.profiles().forfeits().claimable(player);
+        } catch (StorageException e) {
+            plugin.getLogger().warning(e.getMessage());
+            plugin.messages().send(player, "coop.claim.error", "error",
+                    plugin.messages().raw(new Reason("profile.errors.storage")));
+            return;
+        }
+        if (waiting.isEmpty()) {
+            plugin.messages().send(player, "coop.claim.none");
+            return;
+        }
+        plugin.messages().send(player, "coop.claim.list-header");
+        for (CoopForfeit forfeit : waiting) {
+            plugin.messages().sendPlain(player, "coop.claim.list-entry", "player", forfeit.name(),
+                    "time", plugin.profiles().forfeits().timeLeft(forfeit));
         }
     }
 
@@ -596,9 +848,15 @@ public final class IslandCommand {
         }
     }
 
-    void handleLeave(CommandSender sender) {
+    void handleLeave(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             plugin.messages().send(sender, "general.players-only");
+            return;
+        }
+        // leaving everything behind asks for the word, a leave that pays out never did
+        if (plugin.profiles().coopRules().forfeit() && plugin.profiles().leaveRefusal(player) == null
+                && (args.length < 2 || !args[1].equalsIgnoreCase("confirm"))) {
+            plugin.messages().send(player, "coop.leave-forfeits");
             return;
         }
         Reason error = plugin.profiles().leave(player);
@@ -619,6 +877,38 @@ public final class IslandCommand {
             return;
         }
         plugin.gui().open(player, GuiManager.COOP);
+    }
+
+    /** {@code /is chat <message>}: to every coop member online on this server. */
+    void handleChat(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
+            return;
+        }
+        String text = String.join(" ", Arrays.copyOfRange(args, 1, args.length)).trim();
+        if (text.isEmpty()) {
+            plugin.messages().send(player, "coop.chat.usage");
+            return;
+        }
+        Profile profile = plugin.profiles().getActiveProfile(player);
+        if (profile == null || profile.gamemode() != Gamemode.COOP) {
+            plugin.messages().send(player, "coop.chat.not-on-coop");
+            return;
+        }
+        Component line = Text.withLiteral(plugin.messages().raw("coop.chat.format",
+                "player", player.getName(), "profile", profile.name()), "%message%", text);
+        int others = 0;
+        for (Player online : plugin.getServer().getOnlinePlayers()) {
+            if (profile.isMember(online.getUniqueId())) {
+                online.sendMessage(line);
+                others += online == player ? 0 : 1;
+            }
+        }
+        // for moderation, like normal chat
+        plugin.getLogger().info("[Coop chat] [" + profile.name() + "] " + player.getName() + ": " + text);
+        if (others == 0) {
+            plugin.messages().send(player, "coop.chat.nobody");
+        }
     }
 
     void handleManage(CommandSender sender) {
@@ -749,6 +1039,10 @@ public final class IslandCommand {
         }
         if (action.equals("npc-open")) {
             handleNpcOpen(sender, args);
+            return;
+        }
+        if (IslandAdminTools.ACTIONS.contains(action)) {
+            new IslandAdminTools(plugin, this::knownPlayer, this::onMain, this::rootMessage).run(sender, args);
             return;
         }
         plugin.messages().sendLines(sender, "admin.help");
@@ -907,7 +1201,8 @@ public final class IslandCommand {
             for (String name : orphans) {
                 try {
                     plugin.islands().trash().archive(name, true);
-                    plugin.worlds().deleteIsland(name).join();
+                    // the timeout is for a server stopping meanwhile, which never finishes the delete
+                    plugin.worlds().deleteIsland(name).orTimeout(1, java.util.concurrent.TimeUnit.MINUTES).join();
                     moved++;
                 } catch (Exception e) {
                     failed++;
@@ -1316,7 +1611,7 @@ public final class IslandCommand {
                 }));
     }
 
-    void sendHelp(CommandSender sender) {
+    void sendHelp(CommandSender sender, List<Integrations.ExtensionSubcommand> extras) {
         plugin.messages().sendPlain(sender, "help.header");
         plugin.messages().sendPlain(sender, "help.subtitle");
         plugin.messages().sendPlain(sender, "help.island");
@@ -1326,6 +1621,11 @@ public final class IslandCommand {
         plugin.messages().sendPlain(sender, "help.profile");
         plugin.messages().sendPlain(sender, "help.coop");
         plugin.messages().sendPlain(sender, "help.manage");
+        plugin.messages().sendPlain(sender, "help.guests");
+        for (Integrations.ExtensionSubcommand extra : extras) {
+            plugin.messages().sendPlain(sender, "help.extension", "command", extra.name(),
+                    "description", extra.description().get());
+        }
         plugin.messages().sendPlain(sender, "help.delete");
         if (sender.hasPermission("royalskyblock.admin")) {
             plugin.messages().sendPlain(sender, "help.admin");

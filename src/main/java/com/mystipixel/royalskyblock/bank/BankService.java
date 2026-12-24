@@ -2,12 +2,15 @@ package com.mystipixel.royalskyblock.bank;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.BankMutation;
+import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.data.BankOutcome;
 import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalcommon.storage.DbExecutor;
+import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -23,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -60,6 +64,10 @@ public final class BankService {
     private final RoyalSkyblockPlugin plugin;
     private final BankLevelManager levels;
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    // accounts whose last read failed, and when to try again: placeholders ask many times a second
+    private final Map<String, Long> unreadable = new ConcurrentHashMap<>();
+    // accounts a display asked for that are being read
+    private final Set<String> peeking = ConcurrentHashMap.newKeySet();
     private final BankAuditReporter audit;
     private VaultHook vault;
     // movements whose transaction ran, waiting for the main thread to finish them (Vault, audit, reply)
@@ -99,6 +107,8 @@ public final class BankService {
      * The account, from cache when still warm. The balance placeholder is read on every scoreboard
      * refresh, so reads must not hit the database each time. Every write here refreshes the cache, so a
      * hit is current; the short expiry only catches edits made outside this class.
+     *
+     * @throws StorageException when it could not be read; never an empty account in its place
      */
     public BankAccount account(String id) {
         Cached hit = cache.get(id);
@@ -106,13 +116,51 @@ public final class BankService {
         if (hit != null && now < hit.expiresAt()) {
             return hit.account();
         }
-        BankAccount stored = plugin.storage().getBankAccount(id);
+        Long retryAt = unreadable.get(id);
+        if (retryAt != null && now < retryAt) {
+            throw new StorageException("Bank account " + id + " could not be read a moment ago", null);
+        }
+        BankAccount stored;
+        try {
+            stored = plugin.storage().getBankAccount(id);
+        } catch (StorageException e) {
+            unreadable.put(id, System.currentTimeMillis() + CACHE_TTL_MILLIS);
+            throw e;
+        }
+        unreadable.remove(id);
         BankAccount result = stored != null ? stored : new BankAccount(id, 0.0, levels.getStartingLevel(), 0L);
         cache.put(id, new Cached(result, now + CACHE_TTL_MILLIS));
         if (cache.size() > CACHE_SWEEP_AT) {
             cache.values().removeIf(entry -> now >= entry.expiresAt());
         }
         return result;
+    }
+
+    /**
+     * The account as last known here, for displays: never waits for the database. An expired copy is refreshed
+     * on the database thread for the next call; null until the first read has come back.
+     */
+    public @Nullable BankAccount peekAccount(String id) {
+        Cached hit = cache.get(id);
+        long now = System.currentTimeMillis();
+        Long retryAt = unreadable.get(id);
+        DbExecutor db = plugin.db();
+        if ((hit == null || now >= hit.expiresAt()) && (retryAt == null || now >= retryAt) && db != null
+                && peeking.add(id)) {
+            // in the queue behind earlier movements and ahead of later ones, so it can't undo what they cached
+            db.submit("read bank " + id, () -> account(id)).whenComplete((account, error) -> peeking.remove(id));
+        }
+        return hit != null ? hit.account() : null;
+    }
+
+    /** Whether the account can be read right now. Check it before anything that shows or moves its money. */
+    public boolean readable(String id) {
+        try {
+            account(id);
+            return true;
+        } catch (StorageException e) {
+            return false;
+        }
     }
 
     // One locked movement in the store; the cache is refreshed from what it found or wrote. Vault money moves
@@ -140,9 +188,7 @@ public final class BankService {
 
     private void finishOnMain(Runnable task) {
         finishing.add(task);
-        if (plugin.isEnabled()) {
-            plugin.getServer().getScheduler().runTask(plugin, this::runFinished);
-        }
+        plugin.reloadSafe().next(this::runFinished);
     }
 
     private void runFinished() {
@@ -213,8 +259,10 @@ public final class BankService {
     public void invalidate(String id) {
         if (id == null) {
             cache.clear();
+            unreadable.clear();
         } else {
             cache.remove(id);
+            unreadable.remove(id);
         }
     }
 
@@ -234,9 +282,21 @@ public final class BankService {
         return currencySymbol() + String.format(Locale.US, "%,.2f", amount);
     }
 
-    public CompletableFuture<Reason> deposit(Player purse, String id, double amount) {
+    /** A deposit's result: why it was refused, or null and how much the account took (it may have had room for less). */
+    public record Deposit(Reason refusal, double credited) {
+    }
+
+    public CompletableFuture<Deposit> deposit(Player purse, String id, double amount) {
+        double[] credited = {0};
+        return deposit(purse, id, amount, credited).thenApply(refusal -> new Deposit(refusal, credited[0]));
+    }
+
+    private CompletableFuture<Reason> deposit(Player purse, String id, double amount, double[] credited) {
         if (!available()) {
             return refused("unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         amount = round(amount);
         double min = levels.config().getDouble("settings.min-transaction", 0.01);
@@ -291,6 +351,7 @@ public final class BankService {
             if (unused > 0) {
                 vault.deposit(purse, unused);   // the bank filled up elsewhere meanwhile
             }
+            credited[0] = outcome.amount();
             audit.deposited(id, purse.getUniqueId(), purse.getName(), outcome.amount(), outcome.account().balance());
             return null;
         }));
@@ -302,6 +363,10 @@ public final class BankService {
      * economy, or the ledger write failed), in which case nothing moved.
      */
     public double payOutAll(Player purse, String id, String note) {
+        invalidate(id);   // an old or failed read must not settle the payout as "nothing to pay"
+        if (!readable(id)) {
+            return -1;
+        }
         if (account(id).balance() <= 0) {
             return 0;
         }
@@ -342,9 +407,122 @@ public final class BankService {
         return amount;
     }
 
+    /**
+     * Move the purse a player had on a profile they are no longer on to {@code to}. Only an economy with a
+     * purse per profile has one; with any other the player still has all their money. Returns the amount
+     * moved, or -1 if it couldn't be moved (it is still where it was).
+     */
+    public double payOutPurse(Player to, UUID shadow) {
+        if (pursesUnreachable()) {
+            return -1;
+        }
+        if (vault == null || !vault.isReady() || !vault.perProfile()) {
+            return 0;
+        }
+        double[] moved = {-1};
+        plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
+        return moved[0];
+    }
+
+    /** Whether the purses of former coop profiles can't be read now; settle nothing that includes one until then. */
+    public boolean pursesUnreachable() {
+        return vault != null && vault.pursesUnreachable();
+    }
+
+    private double movePurse(Player to, OfflinePlayer from) {
+        double amount = takePurse(from);
+        if (amount <= 0) {
+            return amount;
+        }
+        if (!vault.deposit(to, amount)) {
+            if (!vault.deposit(from, amount)) {
+                plugin.getLogger().severe("The purse of " + money(amount) + " from a former coop profile was refused by "
+                        + to.getName() + "'s purse (" + to.getUniqueId() + ") and could not be put back: credit it by hand.");
+            }
+            return -1;
+        }
+        audit.paidOut(to.getUniqueId(), to.getName(), amount);
+        return amount;
+    }
+
+    // Empties a purse and returns what was in it, or -1 if the economy refused. Whole cents only: a balance
+    // kept with more digits than a double holds reads slightly high, and asking for that much is refused.
+    private double takePurse(OfflinePlayer purse) {
+        double balance = vault.balance(purse);
+        if (!Double.isFinite(balance) || balance <= 0) {
+            return 0;
+        }
+        double amount = BigDecimal.valueOf(balance).setScale(2, RoundingMode.DOWN).doubleValue();
+        if (amount <= 0) {
+            return 0;
+        }
+        if (vault.withdraw(purse, amount)) {
+            return amount;
+        }
+        double less = Math.nextDown(amount);
+        if (vault.withdraw(purse, less)) {
+            return less;
+        }
+        plugin.getLogger().warning("The economy refused to empty the purse of former coop profile " + purse.getUniqueId()
+                + " (" + money(amount) + "); it stays there and is tried again.");
+        return -1;
+    }
+
+    /** Delete the savings and the purse a former coop member left behind and nobody claimed. */
+    public void discard(String id, UUID shadow) {
+        if (!readable(id) || account(id).balance() > 0) {
+            String note = note("forfeit-expired");
+            BankOutcome outcome = transactNow(id, locked -> locked.balance() <= 0 ? BankOutcome.refuse(locked, null)
+                    : BankOutcome.write(locked.withBalance(0.0), "FORFEIT_EXPIRED", round(locked.balance()), note));
+            if (outcome.failed()) {
+                plugin.getLogger().warning("Could not empty the bank account " + id + " a former coop member left behind.");
+            }
+        }
+        if (vault != null && vault.isReady() && vault.perProfile()) {
+            plugin.eco().transiently(shadow, () -> takePurse(Bukkit.getOfflinePlayer(shadow)));
+        }
+    }
+
+    /** What {@link #setBalance} did; {@code uncertain} when it is unknown whether it was written. */
+    public record StaffChange(boolean written, boolean uncertain, double before, double after) {
+    }
+
+    /**
+     * Staff: put an account at exactly {@code amount}, whatever its cap. Written to the ledger and the audit log.
+     * Completes on the main thread.
+     */
+    public CompletableFuture<StaffChange> setBalance(String id, UUID holder, String holderName, double amount, String staff) {
+        double wanted = round(amount);
+        String note = note("admin-set", "player", staff);
+        long now = Instant.now().getEpochSecond();
+        double[] before = {0};
+        return transact(id, locked -> {
+            before[0] = round(locked.balance());
+            BankAccount updated = locked.withBalance(wanted);
+            if (locked.lastInterest() <= 0 && wanted > 0) {
+                updated = updated.withLastInterest(now).withInterestFloor(wanted);   // as a first deposit does
+            }
+            return BankOutcome.write(updated, "ADMIN_SET", round(Math.abs(wanted - before[0])), note);
+        }).thenApply(outcome -> {
+            if (outcome.uncertain()) {
+                plugin.getLogger().severe("Bank ADMIN_SET to " + wanted + " on account " + id + " by " + staff
+                        + ": the database failed while committing, so it is unknown whether it was saved. Check the"
+                        + " account's ledger before setting it again.");
+            }
+            if (!outcome.written()) {
+                return new StaffChange(false, outcome.uncertain(), 0, 0);
+            }
+            audit.setByStaff(id, holder, holderName, round(wanted - before[0]), wanted);
+            return new StaffChange(true, false, before[0], wanted);
+        });
+    }
+
     public CompletableFuture<Reason> withdraw(Player purse, String id, double amount) {
         if (!available()) {
             return refused("unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         double wanted = round(amount);
         double min = levels.config().getDouble("settings.min-transaction", 0.01);
@@ -392,6 +570,9 @@ public final class BankService {
     public CompletableFuture<Reason> upgrade(Player purse, String id) {
         if (!available()) {
             return refused("unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         BankAccount account = account(id);
         BankLevel next = levels.getNextLevel(account.level()).orElse(null);
@@ -455,8 +636,12 @@ public final class BankService {
     }
 
     public long interestSecondsRemaining(String id) {
+        return interestSecondsRemaining(account(id));
+    }
+
+    public long interestSecondsRemaining(BankAccount account) {
         long cooldown = levels.config().getLong("settings.interest-cooldown-hours", 24) * 3600L;
-        long lastInterest = account(id).lastInterest();
+        long lastInterest = account.lastInterest();
         if (lastInterest <= 0) {
             // Clock not started: an account funded before first deposits started it. Let it claim once,
             // which then starts its clock.
@@ -471,6 +656,9 @@ public final class BankService {
     public CompletableFuture<Reason> claimInterest(Player claimer, String id) {
         if (!available()) {
             return refused("interest-unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         if (interestSecondsRemaining(id) > 0) {
             return refused("interest-not-ready");

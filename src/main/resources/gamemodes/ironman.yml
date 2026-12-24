@@ -1,17 +1,32 @@
 #  RoyalSkyblock  ·  Gamemode: IRONMAN
-#  Fully self-sufficient: no trading with other players. `blocked-commands` is how
-#  that's enforced: match it to whatever your economy plugins register (auction
-#  house, bazaar, /pay, etc.). Players with royalskyblock.gamemode.bypass ignore it.
+#  Fully self-sufficient: no trading with other players. `blocked-features` turns
+#  off whole features of plugins that support it (RoyalTrade, RoyalAuctions,
+#  RoyalBazaar), however the player reaches them: command, menu, NPC or a pending
+#  request. `blocked-commands` covers everything else by command word (/pay, other
+#  plugins). Players with royalskyblock.gamemode.bypass ignore both.
 #
 #  Fields:
 #    display-name      - shown on the profile icon / button (& colour codes)
 #    description       - lore line under the name
 #    icon              - material for the profile icon
+#    blocked-features  - features refused on this gamemode: trade, auctions, bazaar.
+#                        A dotted name is one part of a feature, where the plugin
+#                        splits it (auctions.sell). [] = none. Delete the whole key
+#                        and features follow blocked-commands instead.
 #    blocked-commands  - command words (no slash) refused on this gamemode; [] = none
+#    pickup-from-others - false = nothing another profile dropped, lost on death or threw can
+#                        be picked up, not even by hoppers and mobs on the island. That
+#                        covers visitors and the player's own other profiles. Drops from
+#                        mobs, blocks and minions are always fine. true = no such rule
 
 display-name: "&f&lIRONMAN"
 description: "&7No auction house, bazaar, or trading. Earn everything yourself."
 icon: iron_block
+blocked-features:
+  - trade
+  - auctions
+  - bazaar
+pickup-from-others: true
 blocked-commands:
   - ah
   - auctionhouse

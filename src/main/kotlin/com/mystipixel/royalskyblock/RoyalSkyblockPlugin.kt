@@ -42,6 +42,7 @@ import com.mystipixel.royalskyblock.libreforge.RoyalHolderListener
 import com.mystipixel.royalskyblock.libreforge.RoyalHolders
 import com.mystipixel.royalskyblock.listener.CommandGateListener
 import com.mystipixel.royalskyblock.listener.FlowLimiterListener
+import com.mystipixel.royalskyblock.listener.ForeignItemListener
 import com.mystipixel.royalskyblock.listener.GeneratorListener
 import com.mystipixel.royalskyblock.listener.IslandPortalListener
 import com.mystipixel.royalskyblock.listener.IslandRulesListener
@@ -58,6 +59,7 @@ import com.mystipixel.royalskyblock.simulation.AgeCropSimulator
 import com.mystipixel.royalskyblock.simulation.IslandScanner
 import com.mystipixel.royalskyblock.simulation.StackingPlantSimulator
 import com.mystipixel.royalskyblock.upgrade.UpgradeManager
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks
 import com.mystipixel.royalskyblock.world.IslandWorldRules
 import com.mystipixel.royalskyblock.world.IslandWorldService
 import com.mystipixel.royalskyblock.world.NoOpIslandWorldService
@@ -108,6 +110,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     private var profileManager: ProfileManager? = null
     private var stateService: PlayerStateService? = null
     private var gamemodeManager: GamemodeManager? = null
+    private val resetCooldown = com.mystipixel.royalskyblock.island.ResetCooldown(this)
+    private val featureGate = com.mystipixel.royalskyblock.profile.FeatureGate(this)
     private var currencyService: CurrencyService? = null
     private var upgradeManager: UpgradeManager? = null
     private var levelService: LevelService? = null
@@ -273,6 +277,15 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         executor.submit("write", task)
     }
 
+    // set first in handleEnable; the main-thread side of every database result and island world step
+    private var reloadSafeTasks: ReloadSafeTasks? = null
+
+    /**
+     * For steps that must still run when a reload cancels this plugin's tasks. What is left at disable is
+     * dropped; bank movements and upgrade purchases finish theirs there themselves.
+     */
+    fun reloadSafe(): ReloadSafeTasks = reloadSafeTasks!!
+
     /** The plugin's database thread. Null before enable finished and after shutdown. */
     fun db(): DbExecutor? = dbExecutor
 
@@ -286,7 +299,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     override fun handleEnable() {
         this.messageManager = MessageManager(this)
-        this.dbExecutor = DbExecutor("RoyalSkyblock", MainThread.bukkit(this), logger)
+        val tasks = ReloadSafeTasks(this)
+        this.reloadSafeTasks = tasks
+        this.dbExecutor = DbExecutor("RoyalSkyblock", MainThread { tasks.next(it) }, logger)
 
         val store = try {
             createStorage()
@@ -307,6 +322,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         }
         if (store is SqlStorage) {
             releaseIslandClaims(store, "left from the last run")
+            releaseLeftPlayers(store)
         }
         if (store is EcoStorage && !migrateSqliteIfPresent(store)) {
             logger.severe("Disabling RoyalSkyblock rather than running on incomplete data.")
@@ -329,6 +345,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.worldRules = IslandWorldRules(this)
         this.stateService = PlayerStateService(this, store)
         this.gamemodeManager = GamemodeManager(this)
+        this.vaultHook = VaultHook(this)
         this.currencyService = CurrencyService(this)
         this.upgradeManager = UpgradeManager(this)
         this.levelService = LevelService(this)
@@ -336,10 +353,12 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.unloadService = IslandUnloadService(this)
         this.islandScanner = IslandScanner(this)
         this.profileManager = ProfileManager(this, store, stateService)
-        this.vaultHook = resolveVault()
         this.bankLevels = BankLevelManager(this)
         this.bankService = BankService(this, bankLevels, vaultHook)
-        EconGuardHook.resolve(logger)?.let { bankService!!.setAuditSink(it) }
+        EconGuardHook.resolve(logger)?.let {
+            bankService!!.setAuditSink(it)
+            currencyService!!.setReport(it)
+        }
         this.borderService = BorderService(this)
         this.guiManager = GuiManager(this)
 
@@ -352,7 +371,10 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             } else {
                 worldBackendReady = true
             }
-            printStatusPanel() // once ASP status is known, print the boot summary
+            // the boot summary, once ASP status is known and every plugin has enabled (a later one may bring the economy)
+            if (isEnabled) {
+                server.scheduler.runTask(this, Runnable { printStatusPanel() })
+            }
         }
 
         registerCommands()
@@ -362,6 +384,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         server.pluginManager.registerEvents(VoidListener(this), this)
         server.pluginManager.registerEvents(CommandGateListener(this), this)
         server.pluginManager.registerEvents(FlowLimiterListener(this), this)
+        server.pluginManager.registerEvents(ForeignItemListener(this), this)
         server.pluginManager.registerEvents(guiManager!!, this)
         server.pluginManager.registerEvents(borderService!!, this)
 
@@ -418,6 +441,14 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     override fun createTasks() {
         val upgrades = upgradeManager ?: return // enable aborted (storage failure); nothing to tick
 
+        // one-off jobs the reload cancelled half-way
+        reloadSafeTasks?.resume()
+        upgrades.resumePurchases()
+        profileManager?.resumeSaves()
+        levelService?.resumeScans()
+        islandScanner?.resumeCatchups()
+        unloadService?.resumeUnloads()
+
         server.scheduler.runTaskTimer(this, Runnable { upgrades.tick() }, 40L, 20L)
         // keeps this server's player and island claims alive for the other servers on a shared database
         if (storage is SqlStorage) {
@@ -440,6 +471,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         // perks tick (no-op when perks are disabled)
         val perkPeriod = perkService!!.refreshSeconds() * 20L
         server.scheduler.runTaskTimer(this, Runnable { perkService?.tick() }, perkPeriod, perkPeriod)
+        // things removed coop members left behind that nobody claimed in time
+        server.scheduler.runTaskTimer(this, Runnable { profileManager?.forfeits()?.tick() }, 1200L, 1200L)
         // drop empty island worlds
         server.scheduler.runTaskTimer(this, Runnable { unloadService?.tick() }, 200L, 100L)
         // periodic save of online players' profile state, a few players per tick (0 = off)
@@ -473,6 +506,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     @Volatile
     private var heartbeatQueued = false
 
+    // how many more heartbeats look for players a crash left behind; database thread
+    private var leftoverPasses = 3
+
     // On the database thread; a heartbeat still queued there makes the next one skip. Renews this server's
     // island claims, and unloads any island another server took meanwhile (its claim lapsed while the database
     // was unreachable). On an error everything stays loaded and the next beat tries again.
@@ -488,18 +524,37 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         executor.submit("heartbeat", Runnable {
             try {
                 sql.handoff().heartbeat()
+                if (leftoverPasses > 0) {
+                    // straight after the refresh above, so no player who is on here now can be freed
+                    leftoverPasses--
+                    releaseLeftPlayers(sql)
+                }
                 profileManager?.retryReleases()
                 sql.hosts().renewAll()
                 val lost = hosted - sql.hosts().heldBy()
                 if (lost.isNotEmpty()) {
                     executor.mainThread().execute { islands.hostLost(lost) }
                 }
+                sql.duplicates().beat()
             } catch (e: SQLException) {
-                logger.warning("Heartbeat failed, island claims not renewed: ${e.message}")
+                logger.warning("Heartbeat failed, island claims may not be renewed: ${e.message}")
             } finally {
                 heartbeatQueued = false
             }
         })
+    }
+
+    // Players this server still had when it crashed: other servers keep them out until these rows go stale. Only
+    // rows nobody refreshed for a while are freed, so after a quick restart the first heartbeats get the rest.
+    private fun releaseLeftPlayers(sql: SqlStorage) {
+        try {
+            val released = sql.handoff().releaseLeftovers()
+            if (released > 0) {
+                logger.info("Released $released player(s) this server still had when it stopped without saving them.")
+            }
+        } catch (e: SQLException) {
+            logger.warning("Could not release players left from the last run; they free themselves: ${e.message}")
+        }
     }
 
     private fun releaseIslandClaims(sql: SqlStorage, why: String) {
@@ -553,12 +608,14 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     }
 
     override fun handleDisable() {
+        EcoProfileResolver.freeze(this)
         // Save everyone online and every loaded island synchronously: the scheduler is stopping, so the
         // normal async saves won't run.
         var savedPlayers = 0
         var savedIslands = 0
-        // bank refunds and payouts first, so what they hand back is in the inventories saved below
+        // bank and upgrade payments first, so what they take or hand back is in the inventories saved below
         bankService?.finishPending()
+        upgradeManager?.finishPending()
         profileManager?.let { profiles ->
             for (player in server.onlinePlayers) {
                 try {
@@ -620,6 +677,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             }
         }
         dbExecutor = null
+        // the writes above are done, but the tick that would hand out their outcome never comes
+        profileManager?.finishAnswers()
         (storage as? SqlStorage)?.let { releaseIslandClaims(it, "at shutdown") }
 
         worldService?.shutdown()
@@ -670,7 +729,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     // eco injects the commands into the command map, so none need a commands: entry in plugin.yml
     private fun registerCommands() {
-        CommandIsland(this).register()
+        CommandIsland(this, integrationRegistry).register()
         BankCommand(this).register()
     }
 
@@ -680,18 +739,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     /** The player's Vault wallet balance (0 if no economy). */
     fun purseBalance(player: Player): Double = vaultHook?.balance(player) ?: 0.0
 
-    // only links net.milkbowl.vault.* when Vault is present
-    private fun resolveVault(): VaultHook? {
-        if (server.pluginManager.getPlugin("Vault") == null) {
-            return null
-        }
-        return try {
-            Class.forName("net.milkbowl.vault.economy.Economy")
-            VaultHook().takeIf { it.isReady }
-        } catch (notVault: Throwable) {
-            null
-        }
-    }
+    /** The server's money; usable, and simply not ready, without Vault. Null only before the plugin has started. */
+    fun vault(): VaultHook? = vaultHook
 
     // whether WorldEdit/FAWE is on the classpath, so the WE schematic impl can load
     private fun worldEditAvailable(): Boolean {
@@ -840,6 +889,12 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun perks(): PerkService = perkService!!
 
     fun gamemodes(): GamemodeManager = gamemodeManager!!
+
+    /** The wait between two island deletes. */
+    fun resetCooldown(): com.mystipixel.royalskyblock.island.ResetCooldown = resetCooldown
+
+    /** Gamemode feature rules applied to other plugins' events. */
+    fun featureGate(): com.mystipixel.royalskyblock.profile.FeatureGate = featureGate
 
     fun currency(): CurrencyService = currencyService!!
 

@@ -6,6 +6,7 @@ import com.mystipixel.royalskyblock.api.IslandCatchupEvent;
 import com.mystipixel.royalskyblock.api.SimBlock;
 import com.mystipixel.royalskyblock.api.SimulationContext;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -14,7 +15,6 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -44,13 +44,19 @@ public final class IslandScanner implements Listener {
     private static final long CHUNK_LOAD_TIMEOUT_SECONDS = 120;
     private static final int CHANGES_PER_TICK = 2_000;
 
-
     private final RoyalSkyblockPlugin plugin;
+    private final ReloadSafeTasks tasks;
     private final Map<Material, List<BlockSimulator>> byMaterial = new EnumMap<>(Material.class);
     private final List<BlockSimulator> all = new ArrayList<>();
 
     public IslandScanner(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
+        this.tasks = new ReloadSafeTasks(plugin);
+    }
+
+    /** Goes on with the catch-ups a reload interrupted. From createTasks(). */
+    public void resumeCatchups() {
+        tasks.resume();
     }
 
     /**
@@ -116,7 +122,7 @@ public final class IslandScanner implements Listener {
         CompletableFuture.allOf(loads.toArray(CompletableFuture[]::new))
                 .orTimeout(CHUNK_LOAD_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 // back on the main thread either way: a timeout completes on a timer thread
-                .whenComplete((ignored, error) -> plugin.getServer().getScheduler().runTask(plugin, () -> {
+                .whenComplete((ignored, error) -> tasks.next(() -> {
                     if (error != null) {
                         plugin.getLogger().warning("Catch-up: chunks of " + world.getName() + " did not load ("
                                 + error + "): " + offline + "s of offline progress is being dropped.");
@@ -141,7 +147,7 @@ public final class IslandScanner implements Listener {
         }
 
         Context ctx = new Context(world, offline, snapshots, loY, hiY);
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        tasks.async(() -> {
             int seen;
             try {
                 seen = scan(ctx);
@@ -153,7 +159,7 @@ public final class IslandScanner implements Listener {
                 return;
             }
             int blocksSeen = seen;
-            plugin.getServer().getScheduler().runTask(plugin, () -> apply(ctx, blocksSeen, debug));
+            tasks.next(() -> apply(ctx, blocksSeen, debug));
         });
     }
 
@@ -199,31 +205,28 @@ public final class IslandScanner implements Listener {
     private void apply(Context ctx, int blocksSeen, boolean debug) {
         Iterator<Map.Entry<Pos, BlockData>> queued = ctx.queued.entrySet().iterator();
         int[] changed = {0};
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                if (plugin.getServer().getWorld(ctx.world.getUID()) == null) {
-                    cancel();                    // unloaded meanwhile: the rest is dropped with it
-                    return;
-                }
-                for (int n = 0; n < CHANGES_PER_TICK && queued.hasNext(); n++) {
-                    Map.Entry<Pos, BlockData> e = queued.next();
-                    Pos p = e.getKey();
-                    Block block = ctx.world.getBlockAt(p.x(), p.y(), p.z());
-                    // re-check against the snapshot: the player may already have harvested; never overwrite a changed block
-                    BlockData was = ctx.snapshotDataAt(p.x(), p.y(), p.z());
-                    if (was == null || !block.getBlockData().matches(was)) {
-                        continue;
-                    }
-                    block.setBlockData(e.getValue(), false);   // no physics: don't pop a whole farm off its soil
-                    changed[0]++;
-                }
-                if (!queued.hasNext()) {
-                    cancel();
-                    report(ctx, blocksSeen, changed[0], debug);
-                }
+        tasks.everyTick(() -> {
+            if (plugin.getServer().getWorld(ctx.world.getUID()) == null) {
+                return true;                 // unloaded meanwhile: the rest is dropped with it
             }
-        }.runTaskTimer(plugin, 0L, 1L);
+            for (int n = 0; n < CHANGES_PER_TICK && queued.hasNext(); n++) {
+                Map.Entry<Pos, BlockData> e = queued.next();
+                Pos p = e.getKey();
+                Block block = ctx.world.getBlockAt(p.x(), p.y(), p.z());
+                // re-check against the snapshot: the player may already have harvested; never overwrite a changed block
+                BlockData was = ctx.snapshotDataAt(p.x(), p.y(), p.z());
+                if (was == null || !block.getBlockData().matches(was)) {
+                    continue;
+                }
+                block.setBlockData(e.getValue(), false);   // no physics: don't pop a whole farm off its soil
+                changed[0]++;
+            }
+            if (queued.hasNext()) {
+                return false;
+            }
+            report(ctx, blocksSeen, changed[0], debug);
+            return true;
+        });
     }
 
     private void report(Context ctx, int blocksSeen, int changed, boolean debug) {

@@ -27,6 +27,8 @@ softdepend:
   - MythicMobs
   - EcoMinions
   - EcoSkills
+  - AuraSkills
+  - EcoBits
   - PlaceholderAPI
   - WorldEdit
   - FastAsyncWorldEdit

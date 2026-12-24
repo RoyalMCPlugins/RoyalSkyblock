@@ -36,6 +36,18 @@ class SaveTrackingLoaderTest {
         assertNull(loader.outcomeSince("island_a", second), "an older save does not count as a newer one");
     }
 
+    @Test
+    @DisplayName("a save that never reached the loader is a failure, not a success")
+    void missingSaveIsAFailure() throws Exception {
+        SaveTrackingLoader loader = new SaveTrackingLoader(new RsbFileLoader(dir.toFile()));
+        loader.saveWorld("island_a", new byte[]{1});
+        long mark = loader.mark();
+        assertThrows(IOException.class, () -> loader.requireSaved("island_a", mark));
+
+        loader.saveWorld("island_a", new byte[]{2});
+        loader.requireSaved("island_a", mark);
+    }
+
     // RsbFileLoader is final, so the failing case is its own loader
     private static final class FailingLoader implements com.infernalsuite.asp.api.loaders.SlimeLoader {
         private final RsbFileLoader real;
@@ -49,5 +61,21 @@ class SaveTrackingLoaderTest {
         @Override public java.util.List<String> listWorlds() { return real.listWorlds(); }
         @Override public void saveWorld(String n, byte[] d) throws IOException { throw new IOException("disk full"); }
         @Override public void deleteWorld(String n) throws com.infernalsuite.asp.api.exceptions.UnknownWorldException, IOException { real.deleteWorld(n); }
+    }
+
+    @Test
+    @DisplayName("a refused save never reaches the store and counts as failed")
+    void refusedSaveIsNotWritten() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("rsb-guard");
+        RsbFileLoader store = new RsbFileLoader(dir.toFile());
+        store.saveWorld("island_a", new byte[]{1});
+        SaveTrackingLoader loader = new SaveTrackingLoader(store, worldName -> {
+            throw new java.io.IOException("another server hosts " + worldName);
+        });
+        long mark = loader.mark();
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> loader.saveWorld("island_a", new byte[]{2}));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[]{1}, store.readWorld("island_a"));
+        org.junit.jupiter.api.Assertions.assertNotNull(loader.outcomeSince("island_a", mark).error());
     }
 }

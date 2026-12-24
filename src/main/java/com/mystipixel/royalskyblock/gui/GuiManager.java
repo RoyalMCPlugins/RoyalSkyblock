@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.gui;
 
 import com.willfp.eco.core.gui.menu.Menu;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.command.IslandCommand;
 import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankLevel;
 import com.mystipixel.royalskyblock.bank.BankService;
@@ -171,6 +172,14 @@ public final class GuiManager implements Listener {
      * on) that the dynamic fill can read back off the canvas.
      */
     public void open(Player player, String menuId, String context) {
+        if (menuId.equals(PROFILES)) {
+            plugin.profiles().whenListed(player, () -> openNow(player, menuId, context));
+            return;
+        }
+        openNow(player, menuId, context);
+    }
+
+    private void openNow(Player player, String menuId, String context) {
         MenuTemplate template = byId.get(menuId);
         if (template == null) {
             plugin.getLogger().warning("Tried to open unknown menu '" + menuId + "'.");
@@ -180,6 +189,10 @@ public final class GuiManager implements Listener {
                 && !plugin.bank().available()) {
             // an empty bank menu with no buttons looks broken; say why instead
             plugin.messages().send(player, plugin.bank().levels().isEmpty() ? "bank.disabled" : "bank.result.unavailable");
+            return;
+        }
+        if ((menuId.equals(BANK_PERSONAL) || menuId.equals(COOP_BANK)) && !bankReadable(player, menuId.equals(COOP_BANK))) {
+            plugin.messages().send(player, "bank.result.unreadable");
             return;
         }
         Map<String, String> placeholders = placeholders(player);
@@ -389,6 +402,9 @@ public final class GuiManager implements Listener {
                     current.setSetting(setting, enabled);
                     plugin.islands().writeIsland(current,
                             () -> plugin.storage().updateIslandSetting(current.id(), setting.key(), enabled));
+                    if (setting == IslandSetting.VISITORS_ALLOWED && !enabled) {
+                        plugin.islands().evacuateVisitors(current, plugin.messages().raw("island.closed-to-visitors"));
+                    }
                     open(viewer, SETTINGS);
                 });
             }
@@ -499,7 +515,9 @@ public final class GuiManager implements Listener {
             } else {
                 upgradeResult(viewer, island, def, skip, result);
             }
-            open(viewer, UPGRADES);
+            if (plugin.isEnabled()) {
+                open(viewer, UPGRADES);
+            }
         });
     }
 
@@ -551,7 +569,8 @@ public final class GuiManager implements Listener {
             ph.put("time_left", formatDuration(pending.secondsLeft(System.currentTimeMillis())));
             var t = def.tier(pending.targetTier());
             lore = "entry.lore-upgrading";
-            if (t != null && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()) {
+            if (t != null && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()
+                    && !pending.isDone(System.currentTimeMillis())) {
                 ph.put("skip_cost", plugin.currency().format(t.skipCost()));
                 lore = "entry.lore-upgrading-skippable";
             }
@@ -610,7 +629,7 @@ public final class GuiManager implements Listener {
     }
 
     // unit(name, value) renders one part: instant, days, hours, minutes or seconds
-    static String formatDuration(long seconds, BiFunction<String, Long, String> unit) {
+    public static String formatDuration(long seconds, BiFunction<String, Long, String> unit) {
         if (seconds <= 0) {
             return unit.apply("instant", 0L);
         }
@@ -732,6 +751,10 @@ public final class GuiManager implements Listener {
         }
         if (island == null) {
             island = listed;
+        }
+        if (plugin.islands().isBanned(viewer, island)) {
+            plugin.messages().send(viewer, "visit.banned", "player", ownerName);
+            return;
         }
         if (!island.isEnabled(IslandSetting.VISITORS_ALLOWED) && !prof.isMember(viewer.getUniqueId())
                 && !viewer.hasPermission("royalskyblock.bypass")) {
@@ -874,19 +897,18 @@ public final class GuiManager implements Listener {
 
         int kick = place(canvas, text.slot("buttons.kick"), button(text, "buttons.kick", "lore", ph));
         onClick(canvas, kick, (viewer, right) -> {
-            Player online = Bukkit.getPlayerExact(target.name());
-            Reason error = plugin.profiles().kick(viewer, target.name());
-            if (error != null) {
-                plugin.messages().send(viewer, "coop.kick-error", "error", plugin.messages().raw(error));
-                open(viewer, COOP_MEMBER, target.name());
-            } else {
-                plugin.messages().send(viewer, "coop.kicked", "player", target.name());
-                if (online != null) {
-                    plugin.messages().send(online, "coop.you-were-kicked");
-                }
+            if (IslandCommand.kickMember(plugin, viewer, target.name())) {
                 open(viewer, COOP);
+            } else {
+                open(viewer, COOP_MEMBER, target.name());
             }
         });
+    }
+
+    private boolean bankReadable(Player player, boolean coop) {
+        Profile profile = plugin.profiles().getActiveProfile(player);
+        return profile == null || plugin.bank().readable(coop ? BankService.coopId(profile.id())
+                : BankService.personalId(profile.id(), player.getUniqueId()));
     }
 
     private void fillBank(Player player, MenuTemplate template, MenuCanvas canvas, boolean coop) {
@@ -945,6 +967,10 @@ public final class GuiManager implements Listener {
             int withdrawAll = place(canvas, text.slot("buttons.withdraw-all"),
                     button(text, "buttons.withdraw-all", "lore", ph()));
             onClick(canvas, withdrawAll, (viewer, right) -> {
+                if (!bank.readable(accountId)) {
+                    plugin.messages().send(viewer, "bank.result.unreadable");
+                    return;
+                }
                 long amount = (long) Math.floor(bank.account(accountId).balance());
                 if (amount < 1) {
                     plugin.messages().send(viewer, "bank.nothing-to-withdraw");
@@ -1072,9 +1098,15 @@ public final class GuiManager implements Listener {
             return;
         }
         BankService bank = plugin.bank();
-        CompletableFuture<Reason> movement = deposit ? bank.deposit(viewer, accountId, amount)
-                : bank.withdraw(viewer, accountId, amount);
-        finishBank(viewer, menu, movement, deposit ? "bank.deposited" : "bank.withdrew", "amount", fmtCoins(amount));
+        if (!deposit) {
+            finishBank(viewer, menu, bank.withdraw(viewer, accountId, amount), "bank.withdrew", "amount", fmtCoins(amount));
+            return;
+        }
+        String[] shown = {"amount", fmtCoins(amount)};
+        finishBank(viewer, menu, bank.deposit(viewer, accountId, amount).thenApply(done -> {
+            shown[1] = fmtCoins(done.credited());   // a nearly full bank takes less than was asked for
+            return done.refusal();
+        }), "bank.deposited", shown);
     }
 
     // Reply and reopen the menu once a bank movement finishes (on the main thread). Clicks while one is running
@@ -1419,7 +1451,7 @@ public final class GuiManager implements Listener {
     }
 
     private void runNextTick(Runnable runnable) {
-        Bukkit.getScheduler().runTask(plugin, runnable);
+        plugin.reloadSafe().next(runnable);   // a console_command may hand out what the menu just took payment for
     }
 
     // Generated content has no config entry for a sound:, so it uses the menu's sounds.content; a slot

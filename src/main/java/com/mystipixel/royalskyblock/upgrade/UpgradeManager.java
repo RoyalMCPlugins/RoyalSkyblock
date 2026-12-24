@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
@@ -31,6 +32,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -63,16 +68,31 @@ public final class UpgradeManager {
     private final Map<UUID, Long> pendingFetchedAt = new ConcurrentHashMap<>();
     // islandId:key of kept timers whose track isn't loaded, already logged
     private final Set<String> reportedUnknown = ConcurrentHashMap.newKeySet();
+    // database answers on their way to the main thread, where the purchase is charged or refunded. A lost one
+    // would give a timed tier away: its reservation finishes like a paid one.
+    private final ReloadSafeTasks answers;
+    private final AtomicInteger unanswered = new AtomicInteger();
     // set and cleared on the main thread only
     private volatile boolean ticking;
     // ticks since the last pass; with no timer known to be due, the database is asked only every few seconds
     // (for timers started on other servers)
     private int idleTicks;
     private static final int IDLE_PASS_EVERY = 5;
+    // database steps of the longest purchase (reserve, finish, reread the timers), with one to spare
+    private static final int MAX_STEPS = 4;
+    // how EconGuard groups what was paid for
+    private static final String BUY = "upgrade";
+    private static final String SKIP = "upgrade-skip";
 
     public UpgradeManager(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
+        this.answers = new ReloadSafeTasks(plugin);
         reload();
+    }
+
+    // for the ledger, which staff read: the track's id, not its coloured menu name
+    private static String tierName(UpgradeDef def, int tier) {
+        return def.key() + " tier " + tier;
     }
 
     private static String pkey(UUID islandId, String upgradeKey) {
@@ -122,6 +142,7 @@ public final class UpgradeManager {
                 return CompletableFuture.failedFuture(e);
             }
         }
+        unanswered.incrementAndGet();
         // handle, not thenApply: a failed future would skip a thenApplyAsync and run its dependents here, on
         // the database thread
         return db.submit(name, work).handleAsync((result, error) -> {
@@ -129,7 +150,38 @@ public final class UpgradeManager {
                 throw error instanceof CompletionException completion ? completion : new CompletionException(error);
             }
             return result;
-        }, db.mainThread());
+        }, answer -> answers.next(() -> {
+            unanswered.decrementAndGet();
+            answer.run();
+        }));
+    }
+
+    /** Goes on with the purchases whose answer a reload cancelled. From createTasks(). */
+    public void resumePurchases() {
+        answers.resume();
+    }
+
+    /**
+     * Waits for purchases still in the database queue and charges, refunds or applies them here. Plugin
+     * disable, main thread, before players and islands are saved.
+     */
+    public void finishPending() {
+        DbExecutor db = plugin.db();
+        // each answer may start the purchase's next step
+        boolean drained = true;
+        for (int step = 0; db != null && drained && step < MAX_STEPS && unanswered.get() > 0; step++) {
+            try {
+                db.submit("finish upgrade purchases", () -> {
+                }).get(15, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                drained = false;
+            } catch (ExecutionException | TimeoutException e) {
+                plugin.getLogger().warning("Upgrade purchases still running at shutdown: " + e);
+                drained = false;
+            }
+            answers.runWaiting();   // also after a timeout: these are reserved and not yet paid
+        }
     }
 
     /** What this player pays now to start {@code tier}, after any mayor discount. Main thread. */
@@ -199,8 +251,9 @@ public final class UpgradeManager {
     // main thread, with the tier reserved: charge, then start the timer or finish an instant tier
     private CompletableFuture<PurchaseResult> chargeReserved(Player player, Island island, UpgradeDef def,
                                                              UpgradeTier next, Cost price, PendingUpgrade reservation) {
+        String item = tierName(def, reservation.targetTier());
         if (!player.isOnline() || !plugin.currency().canAfford(player, price)
-                || !plugin.currency().charge(player, price)) {
+                || !plugin.currency().charge(player, price, BUY, item)) {
             plugin.writeAsync(() -> plugin.storage().deletePending(island.id(), def.key()));
             return done(PurchaseResult.CANT_AFFORD);
         }
@@ -214,9 +267,17 @@ public final class UpgradeManager {
         }
         Integer radius = radiusFor(def, reservation.targetTier());
         return onDb("finish upgrade", () -> plugin.storage().completePending(reservation, radius))
-                .thenApply(completed -> {
+                .handle((completed, error) -> {
+                    if (error != null) {
+                        // no refund: the paid reservation is still stored, so the tier comes when it runs out
+                        plugin.getLogger().warning("Upgrade " + def.key() + " on island " + island.id()
+                                + " is paid but could not be finished yet; it finishes within a few minutes: "
+                                + error.getMessage());
+                        pending.put(pkey(island.id(), def.key()), reservation);
+                        return PurchaseResult.IN_PROGRESS;
+                    }
                     if (!completed) {
-                        plugin.currency().refund(player, price);
+                        plugin.currency().refund(player, price, BUY, item);
                         return PurchaseResult.FAILED;
                     }
                     applyTier(island, def, reservation.targetTier());
@@ -237,19 +298,28 @@ public final class UpgradeManager {
             }
             UpgradeTier target = def.tier(pu.targetTier());
             // no skip-cost means the wait can't be skipped (the menu doesn't offer it), not that skipping is free
-            if (target == null || !def.canBuy(pu.targetTier()) || target.skipCost().isFree()) {
+            boolean elapsed = pu.isDone(System.currentTimeMillis());
+            if (target == null || !elapsed && (!def.canBuy(pu.targetTier()) || target.skipCost().isFree())) {
                 return done(PurchaseResult.NOT_SKIPPABLE);
             }
-            Cost skipCost = target.skipCost();
+            // nothing left to skip: it only waits for its island to load somewhere
+            Cost skipCost = elapsed ? new Cost(target.skipCost().currency(), 0) : target.skipCost();
+            String item = tierName(def, pu.targetTier());
             if (!player.isOnline() || !plugin.currency().canAfford(player, skipCost)
-                    || !plugin.currency().charge(player, skipCost)) {
+                    || !plugin.currency().charge(player, skipCost, SKIP, item)) {
                 return done(PurchaseResult.CANT_AFFORD);
             }
             Integer radius = radiusFor(def, pu.targetTier());
-            return onDb("finish upgrade", () -> plugin.storage().completePending(pu, radius)).thenApply(completed -> {
+            return onDb("finish upgrade", () -> plugin.storage().completePending(pu, radius)).handle((completed, error) -> {
+                if (error != null) {
+                    plugin.currency().refund(player, skipCost, SKIP, item);
+                    plugin.getLogger().warning("Could not skip upgrade " + def.key() + " on island " + islandId
+                            + " (the cost was refunded): " + error.getMessage());
+                    return PurchaseResult.FAILED;
+                }
                 if (!completed) {
                     // the timer ran out and the hosting server finished it meanwhile
-                    plugin.currency().refund(player, skipCost);
+                    plugin.currency().refund(player, skipCost, SKIP, item);
                     refreshPending(islandId);
                     return PurchaseResult.NOT_IN_PROGRESS;
                 }
@@ -286,7 +356,9 @@ public final class UpgradeManager {
     public void tick() {
         long now = System.currentTimeMillis();
         // countdowns well past their end were finished somewhere (or will be when their island loads)
-        pending.values().removeIf(p -> p.completeAt() < now - 10_000L);
+        // but one the database still had a moment ago waits for its island to load: menus go on showing it
+        pending.values().removeIf(p -> p.completeAt() < now - 10_000L
+                && now - pendingFetchedAt.getOrDefault(p.islandId(), 0L) > 10_000L);
         Set<UUID> hosted = plugin.islands().hostedIslandIds();
         if (ticking || hosted.isEmpty()) {
             return;
@@ -300,7 +372,8 @@ public final class UpgradeManager {
         ticking = true;
         Map<String, UpgradeDef> defs = Map.copyOf(upgrades);
         Storage storage = plugin.storage();
-        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack))
+        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack,
+                e -> plugin.getLogger().severe(e.getMessage())))
                 .whenComplete((completed, error) -> {
                     ticking = false;
                     if (error != null) {
@@ -321,7 +394,8 @@ public final class UpgradeManager {
      * @return the upgrades this call finished
      */
     static List<PendingUpgrade> claimDue(Storage storage, long now, Collection<UUID> hosted,
-                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack) {
+                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack,
+                                        Consumer<StorageException> failed) {
         List<PendingUpgrade> completed = new ArrayList<>();
         for (PendingUpgrade p : storage.duePending(now, hosted)) {
             UpgradeDef def = defs.get(p.upgradeKey());
@@ -329,8 +403,13 @@ public final class UpgradeManager {
                 unknownTrack.accept(p);
                 continue;
             }
-            if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
-                completed.add(p);
+            try {
+                if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
+                    completed.add(p);
+                }
+            } catch (StorageException e) {
+                // its row stays for the next pass; the ones finished above must still be handed out
+                failed.accept(e);
             }
         }
         return completed;
@@ -496,15 +575,16 @@ public final class UpgradeManager {
 
     /** Set an island's tier for an upgrade (an admin command), persist it, and apply the effect. */
     public void setTier(Island island, UpgradeDef def, int tier) {
-        applyTier(island, def, tier);
         Integer radius = radiusFor(def, tier);
         plugin.islands().writeIsland(island,
                 () -> plugin.storage().updateIslandUpgradeTier(island.id(), def.key(), tier, radius));
+        applyTier(island, def, tier);
     }
 
     // a tier already saved: set it on the cached island and run its effects here
     private void applyTier(Island island, UpgradeDef def, int tier) {
-        island.setUpgradeTier(def.key(), Math.max(tier, island.upgradeTier(def.key())));
+        int before = island.upgradeTier(def.key());
+        island.setUpgradeTier(def.key(), Math.max(tier, before));
         Integer radius = radiusFor(def, tier);
         if (radius != null) {
             island.setRadius(radius);
@@ -513,6 +593,10 @@ public final class UpgradeManager {
         // the new tier may carry a libreforge effect chain, and libreforge caches a player's holders
         refreshHoldersOnIsland(island);
         runUnlockCommands(island, def, tier);
+        if (tier > before) {
+            Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.IslandUpgradeEvent(
+                    island.id(), island.profileId(), def.key(), before, tier));
+        }
     }
 
     // The owner's real player name, or "" if unresolved. Never the profile name: that's a label the

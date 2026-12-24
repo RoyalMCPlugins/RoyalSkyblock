@@ -2,13 +2,18 @@ package com.mystipixel.royalskyblock.listener;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.island.IslandSetting;
 import com.mystipixel.royalskyblock.profile.Profile;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Enemy;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.Event;
@@ -25,6 +30,9 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryInteractEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
@@ -41,7 +49,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Enforces who may alter an island. Each island is its own world, so protection is a per-world role
- * check. Non-island worlds are ignored, and {@code royalskyblock.bypass} skips every check. Coop members
+ * check, plus the island's own list of trusted players. Non-island worlds are ignored, and {@code royalskyblock.bypass} skips every check. Coop members
  * are not protected from each other; everything here is about visitors, including taking things
  * (entities, item frames, pickups, trampling) that never fire a block event.
  *
@@ -88,8 +96,16 @@ public final class ProtectionListener implements Listener {
         this.plugin = plugin;
     }
 
-    // True for non-island worlds, bypass holders, and members who can build.
     private boolean canBuild(Player player, World world) {
+        return canBuild(plugin, player, world);
+    }
+
+    private boolean canBuildAt(Player player, Block block) {
+        return canBuildAt(plugin, player, block.getLocation());
+    }
+
+    /** True for non-island worlds, bypass holders, members who can build, and trusted players. */
+    public static boolean canBuild(RoyalSkyblockPlugin plugin, Player player, World world) {
         if (player.hasPermission("royalskyblock.bypass")) {
             return true;
         }
@@ -101,19 +117,23 @@ public final class ProtectionListener implements Listener {
         if (profile == null) {
             return true; // orphaned island, don't trap anyone
         }
-        return profile.roleOf(player.getUniqueId()).canBuild();
+        // a coop member on another of their profiles is a visitor here, or items would cross between profiles
+        return plugin.profiles().actingRole(player.getUniqueId(), island).canBuild()
+                || plugin.profiles().trustedBuilder(player, island);
     }
 
-    // Members may only edit inside the island's radius: the visible border is client-side and can be
-    // bypassed. Same square as the level scan.
-    private boolean canBuildAt(Player player, Block block) {
-        if (!canBuild(player, block.getWorld())) {
+    /**
+     * As {@link #canBuild}, and inside the island's radius: the visible border is client-side and can be
+     * bypassed. Same square as the level scan.
+     */
+    public static boolean canBuildAt(RoyalSkyblockPlugin plugin, Player player, Location at) {
+        if (!canBuild(plugin, player, at.getWorld())) {
             return false;
         }
         if (player.hasPermission("royalskyblock.bypass")) {
             return true;
         }
-        Island island = plugin.islands().getIslandByWorld(block.getWorld());
+        Island island = plugin.islands().getIslandByWorld(at.getWorld());
         if (island == null) {
             return true;
         }
@@ -121,7 +141,12 @@ public final class ProtectionListener implements Listener {
         int cx = paste != null ? paste.getInt("x", 0) : 0;
         int cz = paste != null ? paste.getInt("z", 0) : 0;
         int r = Math.max(1, island.radius());
-        return Math.abs(block.getX() - cx) <= r && Math.abs(block.getZ() - cz) <= r;
+        return Math.abs(at.getBlockX() - cx) <= r && Math.abs(at.getBlockZ() - cz) <= r;
+    }
+
+    private boolean mayUse(World world) {
+        Island island = plugin.islands().getIslandByWorld(world);
+        return !strictMode() && (island == null || island.isEnabled(IslandSetting.VISITOR_USE));
     }
 
     private boolean strictMode() {
@@ -186,7 +211,7 @@ public final class ProtectionListener implements Listener {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
-        if (strictMode() || holdsItems(block) || TAKEABLE.contains(block.getType())
+        if (!mayUse(block.getWorld()) || holdsItems(block) || TAKEABLE.contains(block.getType())
                 || CHANGEABLE.contains(block.getType()) || Tag.ALL_SIGNS.isTagged(block.getType())) {
             event.setCancelled(true);
             deny(event.getPlayer());
@@ -197,6 +222,30 @@ public final class ProtectionListener implements Listener {
         if (event.getItem() != null) {
             event.setUseItemInHand(Event.Result.DENY);
         }
+    }
+
+    // a chest opened while they still had the right: trusted by a member who has left since, untrusted, or kicked
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onContainerClick(InventoryClickEvent event) {
+        refuseLostAccess(event);
+    }
+
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onContainerDrag(InventoryDragEvent event) {
+        refuseLostAccess(event);
+    }
+
+    private void refuseLostAccess(InventoryInteractEvent event) {
+        InventoryHolder holder = event.getView().getTopInventory().getHolder(false);
+        World world = holder instanceof Container container ? container.getWorld()
+                : holder instanceof DoubleChest chest ? chest.getWorld()
+                : holder instanceof Entity entity && !(holder instanceof Player) ? entity.getWorld() : null;
+        if (world == null || !(event.getWhoClicked() instanceof Player player) || canBuild(player, world)) {
+            return;
+        }
+        event.setCancelled(true);
+        plugin.getServer().getScheduler().runTask(plugin, () -> player.closeInventory());
+        deny(player);
     }
 
     private boolean holdsItems(Block block) {

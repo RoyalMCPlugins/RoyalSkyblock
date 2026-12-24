@@ -32,12 +32,12 @@ icon: armor_stand
 required-level: 70
 description:
   - "&7Run a real operation (more than"
-  - "&7ten minions) and every collection"
+  - "&7seven minions) and every collection"
   - "&7pays you a finder's fee."
 conditions:
   - id: minion_count_above
     args:
-      count: 10
+      count: 7
 effects:
   - id: give_money
     args:

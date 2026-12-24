@@ -32,6 +32,8 @@ public final class LevelConfig {
     private long cooldownSeconds = 60;
     private long autoRecalcMinutes = 0;
     private int autoRecalcMaxPerCycle = 3;
+    private boolean recalcOnUnload = true;
+    private boolean rewardsPerPlayer = false;
 
     public LevelConfig(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -59,6 +61,8 @@ public final class LevelConfig {
         cooldownSeconds = Math.max(0, cfg.getLong("scan.recalc-cooldown-seconds", 60));
         autoRecalcMinutes = Math.max(0, cfg.getLong("auto-recalc.interval-minutes", 0));
         autoRecalcMaxPerCycle = Math.max(1, cfg.getInt("auto-recalc.max-per-cycle", 3));
+        recalcOnUnload = cfg.getBoolean("auto-recalc.on-unload", true);
+        rewardsPerPlayer = "player".equalsIgnoreCase(cfg.getString("rewards-per", "profile"));
 
         rewards.clear();
         // recompile reward chains now, so a broken one is reported while levels.yml is read
@@ -138,6 +142,15 @@ public final class LevelConfig {
 
     public long autoRecalcMinutes() {
         return autoRecalcMinutes;
+    }
+
+    /** Whether a level is paid once per owner across all their profiles, rather than once per profile. */
+    public boolean rewardsPerPlayer() {
+        return rewardsPerPlayer;
+    }
+
+    public boolean recalcOnUnload() {
+        return recalcOnUnload;
     }
 
     public int autoRecalcMaxPerCycle() {

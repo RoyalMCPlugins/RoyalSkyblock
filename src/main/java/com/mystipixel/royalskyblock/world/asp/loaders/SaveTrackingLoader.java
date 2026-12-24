@@ -17,16 +17,30 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class SaveTrackingLoader implements SlimeLoader, AutoCloseable {
 
+    /** Asked before every write. */
+    @FunctionalInterface
+    public interface SaveGuard {
+        /** Throws when the world must not be written from this server. */
+        void check(String worldName) throws IOException;
+    }
+
     /** One save's outcome. {@code sequence} orders saves across threads; {@code error} is null on success. */
     public record Outcome(long sequence, @Nullable IOException error) {
     }
 
     private final SlimeLoader delegate;
+    private final SaveGuard guard;
     private final AtomicLong sequence = new AtomicLong();
     private final Map<String, Outcome> lastSave = new ConcurrentHashMap<>();
 
     public SaveTrackingLoader(SlimeLoader delegate) {
+        this(delegate, worldName -> {
+        });
+    }
+
+    public SaveTrackingLoader(SlimeLoader delegate, SaveGuard guard) {
         this.delegate = delegate;
+        this.guard = guard;
     }
 
     /** A number no save has used yet: saves that finish after this call record a larger one. */
@@ -40,9 +54,24 @@ public final class SaveTrackingLoader implements SlimeLoader, AutoCloseable {
         return outcome != null && outcome.sequence() > mark ? outcome : null;
     }
 
+    /**
+     * Throws unless {@code worldName} was written after {@code mark}. No write at all is a failure too: ASP
+     * only logs it when a world can't be serialized, and never gets as far as the loader.
+     */
+    public void requireSaved(String worldName, long mark) throws IOException {
+        Outcome outcome = outcomeSince(worldName, mark);
+        if (outcome == null) {
+            throw new IOException("nothing was written, see the error logged above");
+        }
+        if (outcome.error() != null) {
+            throw outcome.error();
+        }
+    }
+
     @Override
     public void saveWorld(String worldName, byte[] serializedWorld) throws IOException {
         try {
+            guard.check(worldName);
             delegate.saveWorld(worldName, serializedWorld);
             lastSave.put(worldName, new Outcome(sequence.incrementAndGet(), null));
         } catch (IOException e) {

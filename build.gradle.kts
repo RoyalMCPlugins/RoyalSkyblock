@@ -23,7 +23,9 @@ repositories {
     maven("https://repo.auxilor.io/repository/maven-public/")
     // royal-common before jitpack: jitpack serves com.github.* too and would try to build it from a tag
     exclusiveContent {
-        forRepository { maven("https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven") }
+        forRepositories(
+            maven("https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven"),
+        )
         filter { includeGroup("com.github.joogiebear") }
     }
     maven("https://jitpack.io")
@@ -53,7 +55,7 @@ dependencies {
 
     // Shared storage helpers of the Royal plugins (transactions, schema version, leases, player hand-off).
     // Shaded and relocated below.
-    implementation("com.github.joogiebear:royal-common:2026.42.0")
+    implementation("com.github.joogiebear:royal-common:2026.52.0")
 
     compileOnly("org.jetbrains:annotations:26.0.2")
     compileOnly("org.jetbrains.kotlin:kotlin-stdlib:2.3.0")

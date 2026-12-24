@@ -6,6 +6,8 @@
 #    display-name      - shown on the profile icon / button (& colour codes)
 #    description       - lore line under the name
 #    icon              - material for the profile icon
+#    blocked-features  - optional: features refused on this gamemode (trade, auctions,
+#                        bazaar), see ironman.yml. Left out here: nothing is blocked.
 #    blocked-commands  - command words (no slash) refused on this gamemode; [] = none
 
 display-name: "&a&lSOLO"

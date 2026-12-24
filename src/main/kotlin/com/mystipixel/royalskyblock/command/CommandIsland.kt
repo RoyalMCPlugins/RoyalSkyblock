@@ -1,6 +1,10 @@
 package com.mystipixel.royalskyblock.command
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin
+import com.mystipixel.royalskyblock.api.Integrations
+import com.mystipixel.royalskyblock.api.Integrations.ExtensionSubcommand
+import com.mystipixel.royalskyblock.island.Island
+import com.mystipixel.royalskyblock.island.Island.GuestStatus
 import com.mystipixel.royalskyblock.profile.Profile
 import com.willfp.eco.core.command.impl.PluginCommand
 import com.willfp.eco.core.command.impl.Subcommand
@@ -19,10 +23,12 @@ import java.util.Locale
  *
  * `profile` and `admin` route their own second level, since their handlers read the full argument array.
  */
-class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
+class CommandIsland(private val plugin: RoyalSkyblockPlugin, integrations: Integrations) :
     PluginCommand(plugin, "island", "royalskyblock.use", false) {
 
     private val handlers = IslandCommand(plugin)
+    private val names = mutableSetOf<String>()
+    private val extensionCommands = mutableListOf<ExtensionSubcommand>()
 
     init {
         // plain actions, in the order /is help lists them
@@ -36,7 +42,10 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("accept") { s, _ -> handlers.handleAccept(s) }
         leaf("deny") { s, _ -> handlers.handleDeny(s) }
         leaf("decline") { s, _ -> handlers.handleDeny(s) }
-        leaf("leave") { s, _ -> handlers.handleLeave(s) }
+        leaf("leave", complete = { _, args ->
+            if (plugin.profiles().coopRules().forfeit()) firstArg(args, listOf("confirm")) else emptyList()
+        }) { s, a -> handlers.handleLeave(s, a) }
+        leaf("chat") { s, a -> handlers.handleChat(s, a) }
         leaf("members") { s, _ -> handlers.handleMembers(s) }
         leaf("manage") { s, _ -> handlers.handleManage(s) }
         leaf("bank") { s, _ -> handlers.handleBank(s) }
@@ -50,11 +59,24 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("setguestspawn") { s, _ -> handlers.handleSetSpawn(s, true) }
         leaf("kickall") { s, _ -> handlers.handleKickAll(s) }
 
+        // visitors of your own island
+        leaf("expel", complete = ::visitors) { s, a -> handlers.handleExpel(s, a) }
+        leaf("ban", complete = ::onlinePlayers) { s, a -> handlers.handleAddGuest(s, a, GuestStatus.BANNED) }
+        leaf("unban", complete = { s, a -> guests(s, a, GuestStatus.BANNED) }) { s, a ->
+            handlers.handleRemoveGuest(s, a, GuestStatus.BANNED)
+        }
+        leaf("trust", complete = ::onlinePlayers) { s, a -> handlers.handleAddGuest(s, a, GuestStatus.TRUSTED) }
+        leaf("untrust", complete = { s, a -> guests(s, a, GuestStatus.TRUSTED) }) { s, a ->
+            handlers.handleRemoveGuest(s, a, GuestStatus.TRUSTED)
+        }
+        leaf("guests") { s, _ -> handlers.handleGuests(s) }
+
         // actions taking a member of your own island
         leaf("invite", permission = "royalskyblock.invite", complete = ::onlinePlayers) { s, a ->
             handlers.handleInvite(s, a)
         }
         leaf("kick", complete = ::otherMembers) { s, a -> handlers.handleKick(s, a) }
+        leaf("claim") { s, a -> handlers.handleClaim(s, a) }
         leaf("transfer", complete = ::otherMembers) { s, a -> handlers.handleTransfer(s, a) }
         leaf("promote", complete = ::otherMembers) { s, a -> handlers.handlePromote(s, a) }
         leaf("demote", complete = ::otherMembers) { s, a -> handlers.handleDemote(s, a) }
@@ -77,6 +99,15 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("admin", permission = "royalskyblock.admin", playersOnly = false, complete = ::completeAdmin) { s, a ->
             handlers.handleAdmin(s, a)
         }
+
+        for (extra in integrations.subcommands()) {
+            if (extra.name() in names || extra.name() == "help") {
+                plugin.logger.warning("An extension's /is ${extra.name()} is ignored: RoyalSkyblock has its own.")
+                continue
+            }
+            extensionCommands += extra
+            leaf(extra.name()) { s, a -> extra.handler().accept(s as Player, a.copyOfRange(1, a.size)) }
+        }
     }
 
     /**
@@ -89,7 +120,7 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
             plugin.messages().sendPlain(sender, "general.unknown-subcommand", "command", first)
             return
         }
-        handlers.sendHelp(sender)
+        handlers.sendHelp(sender, extensionCommands)
     }
 
     override fun getAliases(): List<String> = listOf("is", "sb", "skyblock")
@@ -105,6 +136,7 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         complete: (CommandSender, List<String>) -> List<String> = { _, _ -> emptyList() },
         run: (CommandSender, Array<String>) -> Unit
     ) {
+        names += name
         addSubcommand(object : Subcommand(plugin, name, permission, playersOnly) {
             override fun onExecute(sender: CommandSender, args: List<String>) {
                 run(sender, (listOf(name) + args).toTypedArray())
@@ -133,6 +165,22 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
             .mapNotNull { it.name() })
     }
 
+    private fun ownIsland(sender: CommandSender): Island? {
+        val active = (sender as? Player)?.let { plugin.profiles().getActiveProfile(it) } ?: return null
+        return plugin.islands().peekIslandByProfile(active.id())
+    }
+
+    private fun visitors(sender: CommandSender, args: List<String>): List<String> {
+        val island = ownIsland(sender) ?: return emptyList()
+        val active = plugin.profiles().getActiveProfile(sender as Player) ?: return emptyList()
+        return firstArg(args, plugin.server.getWorld(island.worldName())?.players.orEmpty()
+            .filter { !active.isMember(it.uniqueId) && sender.canSee(it) }
+            .map { it.name })
+    }
+
+    private fun guests(sender: CommandSender, args: List<String>, status: GuestStatus): List<String> =
+        firstArg(args, ownIsland(sender)?.guests(status)?.map { it.name() }.orEmpty())
+
     private fun completeProfile(sender: CommandSender, args: List<String>): List<String> {
         if (args.size <= 1) {
             return startingWith(listOf("list", "create", "switch", "delete"), args.lastOrNull())
@@ -155,12 +203,14 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
     private fun completeAdmin(sender: CommandSender, args: List<String>): List<String> {
         if (args.size <= 1) {
             return startingWith(listOf("status", "border", "mobspawn", "testworld", "loadtest",
-                "schematic", "upgrade", "chesttest", "split-content", "trash", "orphans", "npc-open"), args.lastOrNull())
+                "schematic", "upgrade", "chesttest", "split-content", "trash", "orphans", "npc-open",
+                "info", "tp", "delete", "transfer", "bank"), args.lastOrNull())
         }
         if (args.size != 2) {
             return emptyList()
         }
         return when (args[0].lowercase(Locale.ROOT)) {
+            "info", "tp", "delete", "transfer", "bank" -> startingWith(plugin.server.onlinePlayers.map { it.name }, args[1])
             "border" -> startingWith(listOf("blue", "red", "green", "off"), args[1])
             "schematic" -> startingWith(listOf("save"), args[1])
             "split-content" -> startingWith(listOf("confirm"), args[1])

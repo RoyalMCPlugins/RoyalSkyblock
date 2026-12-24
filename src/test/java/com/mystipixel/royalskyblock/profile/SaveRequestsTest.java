@@ -20,27 +20,49 @@ class SaveRequestsTest {
         assertEquals(SaveRequests.Decision.NOW, requests.request(STEVE, 10_000L));
     }
 
-    @Test
-    void floodInsideTheCooldownBecomesOneTrailingSave() {
-        assertEquals(SaveRequests.Decision.NOW, requests.request(STEVE, 10_000L));
-        assertEquals(SaveRequests.Decision.DEFERRED, requests.request(STEVE, 10_100L));
-        assertEquals(900L, requests.remainingMillis(STEVE, 10_100L));
-        for (int i = 0; i < 100; i++) {
-            assertEquals(SaveRequests.Decision.COALESCED, requests.request(STEVE, 10_200L + i));
+    // uses up the saves a player may have in a row; the last one is at the returned time
+    private long spendBurst() {
+        long now = 10_000L;
+        for (int i = 0; i < SaveRequests.BURST; i++) {
+            now = 10_000L + i * SaveRequests.TICK_MILLIS;
+            assertEquals(SaveRequests.Decision.NOW, requests.request(STEVE, now));
         }
-
-        assertTrue(requests.due(STEVE, 11_000L));
-        assertFalse(requests.due(STEVE, 11_000L));
+        return now;
     }
 
     @Test
-    void trailingSaveStartsANewCooldown() {
-        requests.request(STEVE, 10_000L);
-        requests.request(STEVE, 10_500L);
-        requests.due(STEVE, 11_000L);
+    void aFewSavesInARowAllGoThrough() {
+        spendBurst();
+    }
 
-        assertEquals(SaveRequests.Decision.DEFERRED, requests.request(STEVE, 11_500L));
-        assertEquals(500L, requests.remainingMillis(STEVE, 11_500L));
+    @Test
+    void requestsInOneTickShareASaveOnTheNext() {
+        assertEquals(SaveRequests.Decision.NOW, requests.request(STEVE, 10_000L));
+        assertEquals(SaveRequests.Decision.DEFERRED, requests.request(STEVE, 10_001L));
+        assertEquals(49L, requests.remainingMillis(STEVE, 10_001L));
+        assertEquals(SaveRequests.Decision.COALESCED, requests.request(STEVE, 10_002L));
+        assertTrue(requests.due(STEVE, 10_050L));
+        assertFalse(requests.due(STEVE, 10_050L));
+    }
+
+    @Test
+    void aFloodIsHeldToOneSavePerCooldown() {
+        int saves = 0;
+        for (long now = 10_000L; now < 20_000L; now += 10L) {
+            if (requests.request(STEVE, now) == SaveRequests.Decision.NOW
+                    || !requests.deferred().isEmpty() && requests.remainingMillis(STEVE, now) == 0
+                    && requests.due(STEVE, now)) {
+                saves++;
+            }
+        }
+        assertTrue(saves >= 10 && saves <= SaveRequests.BURST + 10, "saves in ten seconds: " + saves);
+    }
+
+    @Test
+    void aClockSetBackDoesNotHoldSavesUp() {
+        requests.request(STEVE, 10_000_000L);
+        requests.request(STEVE, 10_000L);
+        assertTrue(requests.remainingMillis(STEVE, 10_000L) <= 1_000L);
     }
 
     @Test
@@ -60,7 +82,7 @@ class SaveRequestsTest {
     @Test
     void quitDropsThePendingSaveAndTheEntry() {
         requests.request(STEVE, 10_000L);
-        requests.request(STEVE, 10_100L);
+        requests.request(STEVE, 10_010L);
 
         requests.forget(STEVE);
 
@@ -72,9 +94,9 @@ class SaveRequestsTest {
     @Test
     void aDeferredSaveThatNeverRanStopsBlockingNewOnes() {
         requests.request(STEVE, 10_000L);
-        requests.request(STEVE, 10_100L);   // due at 11_000; its task was cancelled by a reload
+        requests.request(STEVE, 10_010L);   // due at 10_050; its task was cancelled by a reload
 
-        assertEquals(SaveRequests.Decision.COALESCED, requests.request(STEVE, 11_900L));
-        assertEquals(SaveRequests.Decision.NOW, requests.request(STEVE, 12_000L));
+        assertEquals(SaveRequests.Decision.COALESCED, requests.request(STEVE, 11_000L));
+        assertEquals(SaveRequests.Decision.NOW, requests.request(STEVE, 11_050L));
     }
 }

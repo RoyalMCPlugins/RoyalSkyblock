@@ -17,6 +17,8 @@ import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 
 import java.io.File;
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -39,7 +41,7 @@ public final class AspIslandWorldService implements IslandWorldService {
 
     public AspIslandWorldService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
-        this.async = runnable -> Bukkit.getScheduler().runTaskAsynchronously(plugin, runnable);
+        this.async = plugin.reloadSafe()::async;
     }
 
     @Override
@@ -52,7 +54,10 @@ public final class AspIslandWorldService implements IslandWorldService {
                         "Advanced Slime Paper API not found. RoyalSkyblock requires the server to run "
                                 + "the ASP fork (aspaper), not vanilla Paper.", t);
             }
-            this.loader = new SaveTrackingLoader(buildLoader());
+            SlimeLoader source = buildLoader();
+            // only a source other servers share can be overwritten from here
+            this.loader = source instanceof RsbMysqlLoader
+                    ? new SaveTrackingLoader(source, this::refuseLostIsland) : new SaveTrackingLoader(source);
             plugin.getLogger().info("Island world backend ready (ASP, source="
                     + plugin.conf().getString("world.slime-data-source", "file") + ").");
         }, async);
@@ -154,7 +159,7 @@ public final class AspIslandWorldService implements IslandWorldService {
     // loaded or after RELEASE_MAX_TICKS. Entities unload a little after their chunks, so this waits for both.
     private CompletableFuture<Void> releaseChunks(World world) {
         CompletableFuture<Void> released = new CompletableFuture<>();
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        plugin.reloadSafe().next(() -> {
             try {
                 if (!world.getPlayers().isEmpty()) {
                     released.complete(null);   // someone walked in: the unload below refuses anyway
@@ -178,10 +183,10 @@ public final class AspIslandWorldService implements IslandWorldService {
                     if (released.isDone()) {
                         return;
                     }
-                    try {
-                        Bukkit.getScheduler().runTask(plugin, () -> released.complete(null));
-                    } catch (RuntimeException disabled) {
-                        released.complete(null);   // plugin disabled: no main thread left to wait for
+                    if (plugin.isEnabled()) {
+                        plugin.reloadSafe().next(() -> released.complete(null));
+                    } else {
+                        released.complete(null);   // no main thread left to wait for
                     }
                 });
         return released;
@@ -272,14 +277,22 @@ public final class AspIslandWorldService implements IslandWorldService {
         long mark = loader.mark();
         try {
             asp.saveWorld(world);
+            loader.requireSaved(world.getName(), mark);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to save island world '" + world.getName() + "': "
                     + e.getMessage(), e);
         }
-        SaveTrackingLoader.Outcome outcome = loader.outcomeSince(world.getName(), mark);
-        if (outcome != null && outcome.error() != null) {
-            throw new IllegalStateException("Failed to save island world '" + world.getName() + "': "
-                    + outcome.error().getMessage(), outcome.error());
+    }
+
+    private void refuseLostIsland(String worldName) throws IOException {
+        boolean allowed;
+        try {
+            allowed = plugin.islands().maySave(worldName);
+        } catch (SQLException e) {
+            throw new IOException("could not check which server hosts it: " + e.getMessage(), e);
+        }
+        if (!allowed) {
+            throw new IOException("another server has taken this island since, so this copy was not saved");
         }
     }
 
@@ -347,7 +360,7 @@ public final class AspIslandWorldService implements IslandWorldService {
         if (Bukkit.isPrimaryThread()) {
             task.run();
         } else {
-            Bukkit.getScheduler().runTask(plugin, task);
+            plugin.reloadSafe().next(task);
         }
         return future;
     }
