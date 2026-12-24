@@ -289,10 +289,12 @@ public final class UpgradeManager {
             }
             UpgradeTier target = def.tier(pu.targetTier());
             // no skip-cost means the wait can't be skipped (the menu doesn't offer it), not that skipping is free
-            if (target == null || !def.canBuy(pu.targetTier()) || target.skipCost().isFree()) {
+            boolean elapsed = pu.isDone(System.currentTimeMillis());
+            if (target == null || !elapsed && (!def.canBuy(pu.targetTier()) || target.skipCost().isFree())) {
                 return done(PurchaseResult.NOT_SKIPPABLE);
             }
-            Cost skipCost = target.skipCost();
+            // nothing left to skip: it only waits for its island to load somewhere
+            Cost skipCost = elapsed ? new Cost(target.skipCost().currency(), 0) : target.skipCost();
             if (!player.isOnline() || !plugin.currency().canAfford(player, skipCost)
                     || !plugin.currency().charge(player, skipCost)) {
                 return done(PurchaseResult.CANT_AFFORD);
@@ -344,7 +346,9 @@ public final class UpgradeManager {
     public void tick() {
         long now = System.currentTimeMillis();
         // countdowns well past their end were finished somewhere (or will be when their island loads)
-        pending.values().removeIf(p -> p.completeAt() < now - 10_000L);
+        // but one the database still had a moment ago waits for its island to load: menus go on showing it
+        pending.values().removeIf(p -> p.completeAt() < now - 10_000L
+                && now - pendingFetchedAt.getOrDefault(p.islandId(), 0L) > 10_000L);
         Set<UUID> hosted = plugin.islands().hostedIslandIds();
         if (ticking || hosted.isEmpty()) {
             return;

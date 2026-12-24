@@ -569,7 +569,8 @@ public final class GuiManager implements Listener {
             ph.put("time_left", formatDuration(pending.secondsLeft(System.currentTimeMillis())));
             var t = def.tier(pending.targetTier());
             lore = "entry.lore-upgrading";
-            if (t != null && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()) {
+            if (t != null && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()
+                    && !pending.isDone(System.currentTimeMillis())) {
                 ph.put("skip_cost", plugin.currency().format(t.skipCost()));
                 lore = "entry.lore-upgrading-skippable";
             }
