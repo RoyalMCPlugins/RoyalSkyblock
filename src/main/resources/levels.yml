@@ -22,12 +22,17 @@ scan:
   recalc-cooldown-seconds: 60
 
 # Automatic recalculation
-# Periodically re-scan islands players are standing on, so levels stay fresh.
+# Periodically re-scan the islands of online players, so levels stay fresh.
 auto-recalc:
   # Minutes between background cycles. 0 = off. (Changing this needs a restart.)
   interval-minutes: 10
-  # How many islands to recalc per cycle: caps the cost on a busy server.
+  # How many islands to recalc per cycle: caps the cost on a busy server. The ones that
+  # waited longest go first.
   max-per-cycle: 3
+  # Also re-scan an island just before it unloads, so its level matches what was left on it.
+  # Rewards for a level reached this way are paid at the next scan with players online.
+  # Only when interval-minutes is above 0.
+  on-unload: true
 
 # Level-up rewards
 # Console commands run once, the first time an island reaches each level (never twice,

@@ -373,6 +373,20 @@ public final class EcoStorage implements Storage {
     }
 
     @Override
+    public void renameMember(UUID member, String name) {
+        for (UUID profileId : getProfileIdsByMember(member)) {
+            updateProfile(profileId, profile -> {
+                ProfileMember current = profile.member(member);
+                if (current == null || name.equals(current.name())) {
+                    return false;
+                }
+                profile.putMember(new ProfileMember(member, name, current.role(), current.joinedAt()));
+                return true;
+            });
+        }
+    }
+
+    @Override
     public boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner) {
         return updateProfile(profileId, profile -> {
             ProfileMember next = profile.member(newOwner);

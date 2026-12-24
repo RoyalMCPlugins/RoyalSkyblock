@@ -53,12 +53,11 @@ world:
   # The ASP data-source islands are stored in. Must be a loader ASP has registered:
   #   file  : flat .slime files under the ASP world folder (single server only)
   #   mysql : slime blobs in MySQL
-  #   mongo : slime blobs in MongoDB
   # Servers sharing a mysql storage database need mysql here as well, so an island's blocks
   # follow it to whichever server hosts it. Only one server hosts an island at a time.
   slime-data-source: file
 
-  # Islands are named "<prefix><owner-uuid>" in the data source.
+  # Islands are named "<prefix><island-id>" in the data source.
   world-name-prefix: "island_"
 
   # Seconds an island stays loaded after its last player leaves. 0 = unload at once.

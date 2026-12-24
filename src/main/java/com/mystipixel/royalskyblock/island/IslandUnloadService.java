@@ -72,7 +72,7 @@ public final class IslandUnloadService {
         // longest-empty first, so a backlog drains fairly
         ready.sort(Comparator.comparingLong(Ready::emptySince));
         for (int i = 0; i < Math.min(budget, ready.size()); i++) {
-            unload(ready.get(i).island(), ready.get(i).world(), now);
+            unload(ready.get(i).island(), ready.get(i).world());
         }
         if (ready.size() > budget && plugin.conf().getBoolean("settings.debug", false)) {
             plugin.getLogger().info("Unload queue: " + ready.size() + " islands empty, unloading "
@@ -96,9 +96,20 @@ public final class IslandUnloadService {
         });
     }
 
-    private void unload(Island island, World world, long now) {
+    private void unload(Island island, World world) {
         String name = world.getName();
         unloading.put(name, true);
+        // count the blocks once more while the world is still here, so the stored level is what was left behind
+        plugin.levels().recalcBeforeUnload(island).whenComplete((level, error) -> onMain(() -> {
+            if (Bukkit.getWorld(name) != world || !world.getPlayers().isEmpty()) {
+                unloading.remove(name);         // gone already, or someone came back meanwhile
+                return;
+            }
+            saveAndUnload(island, name, System.currentTimeMillis());
+        }));
+    }
+
+    private void saveAndUnload(Island island, String name, long now) {
         emptySince.remove(name);
 
         // Stamp before unloading so a crash mid-save still leaves a stamp. Over-estimating downtime is
@@ -113,6 +124,8 @@ public final class IslandUnloadService {
             if (error != null) {
                 // leave it loaded and let the next tick retry rather than lose blocks to a failed save
                 island.setUnloadedAt(0);
+                // it is still running, so a crash must not have the next load pay for this time
+                plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandUnloadedAt(island.id(), 0));
                 plugin.getLogger().warning("Could not unload island " + name + ": " + error.getMessage()
                         + ". It stays loaded and will be retried.");
                 return;

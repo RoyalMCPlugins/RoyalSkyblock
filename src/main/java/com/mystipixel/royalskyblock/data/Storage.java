@@ -105,6 +105,9 @@ public interface Storage {
 
     boolean setMemberRole(UUID profileId, UUID member, IslandRole role);
 
+    /** Updates the player's name on every roster that still has an older one. */
+    void renameMember(UUID member, String name);
+
     /** Makes newOwner the owner and steps oldOwner down to co-owner, together. */
     boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner);
 

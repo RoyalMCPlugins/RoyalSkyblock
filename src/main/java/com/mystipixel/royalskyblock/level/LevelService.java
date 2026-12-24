@@ -14,11 +14,10 @@ import org.bukkit.scheduler.BukkitRunnable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,6 +40,8 @@ public final class LevelService {
 
     // island id to epoch millis of its last completed scan (for the cooldown)
     private final Map<UUID, Long> lastScan = new ConcurrentHashMap<>();
+    // island id to epoch millis of its last turn in the automatic recalculation
+    private final Map<UUID, Long> autoTurns = new HashMap<>();
     // island ids with a scan in flight; never two at once for the same island
     private final java.util.Set<UUID> scanning = ConcurrentHashMap.newKeySet();
     // island id to block counts from its last scan (level breakdown GUI). LRU-capped: evicted entries are
@@ -100,6 +101,21 @@ public final class LevelService {
      * (world not loaded, already scanning, or on cooldown).
      */
     public CompletableFuture<Double> recalc(Island island) {
+        return recalc(island, true);
+    }
+
+    /**
+     * Recalculate an island about to unload, when automatic recalculation is on. New levels are not paid out here:
+     * nobody is there to receive them, so the next scan with someone around pays them. Main thread.
+     */
+    public CompletableFuture<Double> recalcBeforeUnload(Island island) {
+        if (config.autoRecalcMinutes() <= 0 || !config.recalcOnUnload()) {
+            return CompletableFuture.completedFuture(island.level());
+        }
+        return recalc(island, false);
+    }
+
+    private CompletableFuture<Double> recalc(Island island, boolean pay) {
         if (scanning.contains(island.id()) || cooldownRemaining(island) > 0) {
             return CompletableFuture.completedFuture(island.level());
         }
@@ -127,7 +143,9 @@ public final class LevelService {
                     breakdowns.put(island.id(), totals.counts);
                     lastScan.put(island.id(), nowMillis());
                     forgetFinishedCooldowns();
-                    grantLevelUps(island, level);
+                    if (pay) {
+                        grantLevelUps(island, level);
+                    }
                     int rewardLevel = island.rewardLevel();
                     plugin.islands().writeIsland(island,
                             () -> plugin.storage().updateIslandLevel(island.id(), level, rewardLevel));
@@ -208,32 +226,35 @@ public final class LevelService {
     }
 
     /**
-     * Recalc the islands players are standing on, up to {@code max-per-cycle}, skipping any on cooldown or
-     * already scanning. Other islands keep their stored level.
+     * Recalc the loaded islands of online players, up to {@code max-per-cycle}, those that waited longest first,
+     * skipping any on cooldown or already scanning. Other islands keep their stored level.
      */
     public void autoRecalcActiveIslands() {
-        int max = config.autoRecalcMaxPerCycle();
-        Set<UUID> seen = new HashSet<>();
-        int done = 0;
+        Map<UUID, Island> candidates = new LinkedHashMap<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            if (done >= max) {
-                break;
-            }
             UUID activeProfile = plugin.profiles().getActiveProfileId(player.getUniqueId());
             if (activeProfile == null) {
                 continue;
             }
             Island island = plugin.islands().getIslandByProfile(activeProfile);
-            if (island == null || !seen.add(island.id())) {
-                continue;
+            if (island != null && Bukkit.getWorld(island.worldName()) != null) {
+                candidates.putIfAbsent(island.id(), island);
             }
-            if (Bukkit.getWorld(island.worldName()) == null
-                    || cooldownRemaining(island) > 0 || isScanning(island)) {
-                continue;
-            }
-            recalc(island);
-            done++;
         }
+        autoTurns.keySet().retainAll(candidates.keySet());
+        candidates.values().removeIf(island -> cooldownRemaining(island) > 0 || isScanning(island));
+        for (UUID id : longestWaiting(candidates.keySet(), autoTurns, config.autoRecalcMaxPerCycle())) {
+            autoTurns.put(id, nowMillis());
+            recalc(candidates.get(id));
+        }
+    }
+
+    // up to max ids, those without a turn yet first, then by oldest turn
+    static List<UUID> longestWaiting(java.util.Collection<UUID> ids, Map<UUID, Long> turns, int max) {
+        return ids.stream()
+                .sorted(java.util.Comparator.comparingLong(id -> turns.getOrDefault(id, 0L)))
+                .limit(max)
+                .toList();
     }
 
     private CompletableFuture<List<ChunkSnapshot>> gatherSnapshots(World world, int minCX, int maxCX, int minCZ, int maxCZ) {

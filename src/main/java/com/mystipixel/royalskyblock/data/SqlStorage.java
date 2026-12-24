@@ -850,6 +850,35 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
+    public void renameMember(UUID member, String name) {
+        List<UUID> outdated = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT profile_id FROM profile_members WHERE uuid = ? AND name <> ?")) {
+            st.setString(1, member.toString());
+            st.setString(2, name);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    outdated.add(UUID.fromString(rs.getString(1)));
+                }
+            }
+        } catch (SQLException e) {
+            logger.warning("Could not check the stored name of " + member + ": " + e.getMessage());
+            return;
+        }
+        for (UUID profileId : outdated) {
+            withProfileLocked(profileId, "update the name of " + member, t -> {
+                try (PreparedStatement st = t.connection().prepareStatement(
+                        "UPDATE profile_members SET name = ? WHERE profile_id = ? AND uuid = ?")) {
+                    st.setString(1, name);
+                    st.setString(2, profileId.toString());
+                    st.setString(3, member.toString());
+                    return st.executeUpdate() > 0;
+                }
+            });
+        }
+    }
+
+    @Override
     public boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner) {
         return withProfileLocked(profileId, "transfer ownership to " + newOwner, t -> {
             Connection c = t.connection();
@@ -1159,8 +1188,8 @@ public final class SqlStorage implements Storage {
                         rs.getDouble("interest_floor")) : null;
             }
         } catch (SQLException e) {
-            logger.severe("Could not load bank account " + accountId + ": " + e.getMessage());
-            return null;
+            // not null: that reads as an empty account, and a payout or a profile delete would act on it
+            throw new StorageException("Could not load bank account " + accountId + ": " + e.getMessage(), e);
         }
     }
 

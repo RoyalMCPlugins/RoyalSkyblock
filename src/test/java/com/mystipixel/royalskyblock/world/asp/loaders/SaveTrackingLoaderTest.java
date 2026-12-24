@@ -50,4 +50,20 @@ class SaveTrackingLoaderTest {
         @Override public void saveWorld(String n, byte[] d) throws IOException { throw new IOException("disk full"); }
         @Override public void deleteWorld(String n) throws com.infernalsuite.asp.api.exceptions.UnknownWorldException, IOException { real.deleteWorld(n); }
     }
+
+    @Test
+    @DisplayName("a refused save never reaches the store and counts as failed")
+    void refusedSaveIsNotWritten() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("rsb-guard");
+        RsbFileLoader store = new RsbFileLoader(dir.toFile());
+        store.saveWorld("island_a", new byte[]{1});
+        SaveTrackingLoader loader = new SaveTrackingLoader(store, worldName -> {
+            throw new java.io.IOException("another server hosts " + worldName);
+        });
+        long mark = loader.mark();
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> loader.saveWorld("island_a", new byte[]{2}));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[]{1}, store.readWorld("island_a"));
+        org.junit.jupiter.api.Assertions.assertNotNull(loader.outcomeSince("island_a", mark).error());
+    }
 }

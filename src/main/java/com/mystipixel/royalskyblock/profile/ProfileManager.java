@@ -86,7 +86,7 @@ public final class ProfileManager {
     private record OfflineProfile(Profile profile, long until) {
     }
 
-    private record Invite(UUID profileId, String inviterName, long expiresAt) {
+    private record Invite(UUID profileId, UUID inviter, String inviterName, long expiresAt) {
         boolean expired() {
             return System.currentTimeMillis() > expiresAt;
         }
@@ -718,7 +718,24 @@ public final class ProfileManager {
             plugin.islands().forgetMissing(active);
             plugin.islands().peekIslandByProfile(active);   // warm the cache so placeholders don't read "no island"
         }
+        refreshName(uuid);
         peekProfiles(uuid);   // and the profile list, so the first Tab of /is profile switch has names
+    }
+
+    // rosters keep the name each member had when they joined; bring it up to date
+    private void refreshName(UUID uuid) {
+        Player player = Bukkit.getPlayer(uuid);
+        if (player == null) {
+            return;
+        }
+        String name = player.getName();
+        for (Profile profile : profileCache.values()) {
+            ProfileMember member = profile.member(uuid);
+            if (member != null) {
+                member.setName(name);
+            }
+        }
+        plugin.writeAsync(() -> storage.renameMember(uuid, name));
     }
 
     // the synchronous join load, used when no preload is waiting
@@ -1150,6 +1167,7 @@ public final class ProfileManager {
         activeProfile.put(uuid, targetId);
         lastSwitch.put(uuid, System.currentTimeMillis());
         state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
+        state.clearCarriedOver(player);
         Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, current, targetId));
         deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
 
@@ -1279,11 +1297,13 @@ public final class ProfileManager {
         // Money in any bank on the profile (members' personal accounts included) would become unreachable,
         // so the delete waits until it is withdrawn.
         List<String> funded = new java.util.ArrayList<>();
+        plugin.bank().invalidate(BankService.coopId(targetId));   // what is stored now, not a few seconds ago
         double coopBalance = plugin.bank().balance(BankService.coopId(targetId));
         if (coopBalance > 0) {
             funded.add(plugin.messages().raw("profile.delete-bank-coop", "amount", plugin.bank().money(coopBalance)));
         }
         for (ProfileMember member : target.members()) {
+            plugin.bank().invalidate(BankService.personalId(targetId, member.uuid()));
             double personal = plugin.bank().balance(BankService.personalId(targetId, member.uuid()));
             if (personal > 0) {
                 funded.add(plugin.messages().raw("profile.delete-bank-personal",
@@ -1342,7 +1362,11 @@ public final class ProfileManager {
                             plugin.resetCooldown().start(uuid);
                         }
                     })
-                    .thenRun(() -> storage.deleteProfile(targetId))
+                    .thenRun(() -> {
+                        if (!storage.deleteProfile(targetId)) {
+                            throw new ReasonException(new Reason("profile.errors.storage"));
+                        }
+                    })
                     .thenRun(() -> dropForfeits(targetId))
                     .thenRun(() -> fireDeleted(targetId, uuid, formerMembers))
                     .thenApply(ignored -> true)
@@ -1457,8 +1481,7 @@ public final class ProfileManager {
             return new Reason("coop.errors.not-coop-profile",
                     "gamemode", active.gamemode().name().toLowerCase(Locale.ROOT), "profile", active.name());
         }
-        IslandRole role = active.roleOf(inviter.getUniqueId());
-        if (role != IslandRole.OWNER && role != IslandRole.CO_OWNER) {
+        if (!mayInvite(active, inviter.getUniqueId())) {
             return new Reason("coop.errors.invite-not-owner");
         }
         if (target.getUniqueId().equals(inviter.getUniqueId())) {
@@ -1474,8 +1497,13 @@ public final class ProfileManager {
             return new Reason("coop.errors.full", "max", String.valueOf(max));
         }
         long timeout = plugin.conf().getLong("coop.invite-timeout-seconds", 60) * 1000L;
-        pendingInvites.put(target.getUniqueId(), new Invite(active.id(), inviter.getName(), System.currentTimeMillis() + timeout));
+        pendingInvites.put(target.getUniqueId(), new Invite(active.id(), inviter.getUniqueId(), inviter.getName(), System.currentTimeMillis() + timeout));
         return null;
+    }
+
+    private static boolean mayInvite(Profile coop, UUID inviter) {
+        IslandRole role = coop.roleOf(inviter);
+        return role == IslandRole.OWNER || role == IslandRole.CO_OWNER;
     }
 
     /** Outcome of an accept attempt: the joined profile on success, else a reason code. */
@@ -1500,6 +1528,9 @@ public final class ProfileManager {
         }
         if (profile.isMember(target.getUniqueId())) {
             return new AcceptResult(profile, null); // already joined
+        }
+        if (!mayInvite(profile, invite.inviter())) {
+            return new AcceptResult(null, "none");       // demoted or gone since: the invite went with their right
         }
         Island island = plugin.islands().getIslandByProfile(profile.id());
         int max = island != null ? plugin.upgrades().coopMemberCap(island)
