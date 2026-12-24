@@ -24,7 +24,7 @@ public final class RsbMysqlLoader implements SlimeLoader, AutoCloseable {
     private static final String CREATE_TABLE =
             "CREATE TABLE IF NOT EXISTS rsb_slime_worlds ("
                     + "name VARCHAR(255) PRIMARY KEY, "
-                    + "world MEDIUMBLOB NOT NULL)";
+                    + "world LONGBLOB NOT NULL)";
     private static final String SELECT_WORLD = "SELECT world FROM rsb_slime_worlds WHERE name = ?";
     private static final String EXISTS_WORLD = "SELECT 1 FROM rsb_slime_worlds WHERE name = ?";
     private static final String LIST_WORLDS = "SELECT name FROM rsb_slime_worlds";
@@ -49,7 +49,19 @@ public final class RsbMysqlLoader implements SlimeLoader, AutoCloseable {
         try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement()) {
             statement.executeUpdate(CREATE_TABLE);
+            widen(connection, statement);
         }
+    }
+
+    // tables from older versions hold at most 16 MiB per world; a larger island could no longer be saved
+    private static void widen(Connection connection, Statement statement) throws SQLException {
+        try (ResultSet column = connection.getMetaData().getColumns(connection.getCatalog(), null,
+                "rsb_slime_worlds", "world")) {
+            if (!column.next() || !"MEDIUMBLOB".equalsIgnoreCase(column.getString("TYPE_NAME"))) {
+                return;
+            }
+        }
+        statement.executeUpdate("ALTER TABLE rsb_slime_worlds MODIFY world LONGBLOB NOT NULL");
     }
 
     @Override

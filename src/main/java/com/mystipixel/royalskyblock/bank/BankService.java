@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.bank;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.BankMutation;
+import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.data.BankOutcome;
 import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
@@ -62,6 +63,8 @@ public final class BankService {
     private final RoyalSkyblockPlugin plugin;
     private final BankLevelManager levels;
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    // accounts whose last read failed, and when to try again: placeholders ask many times a second
+    private final Map<String, Long> unreadable = new ConcurrentHashMap<>();
     private final BankAuditReporter audit;
     private VaultHook vault;
     // movements whose transaction ran, waiting for the main thread to finish them (Vault, audit, reply)
@@ -101,6 +104,8 @@ public final class BankService {
      * The account, from cache when still warm. The balance placeholder is read on every scoreboard
      * refresh, so reads must not hit the database each time. Every write here refreshes the cache, so a
      * hit is current; the short expiry only catches edits made outside this class.
+     *
+     * @throws StorageException when it could not be read; never an empty account in its place
      */
     public BankAccount account(String id) {
         Cached hit = cache.get(id);
@@ -108,13 +113,34 @@ public final class BankService {
         if (hit != null && now < hit.expiresAt()) {
             return hit.account();
         }
-        BankAccount stored = plugin.storage().getBankAccount(id);
+        Long retryAt = unreadable.get(id);
+        if (retryAt != null && now < retryAt) {
+            throw new StorageException("Bank account " + id + " could not be read a moment ago", null);
+        }
+        BankAccount stored;
+        try {
+            stored = plugin.storage().getBankAccount(id);
+        } catch (StorageException e) {
+            unreadable.put(id, System.currentTimeMillis() + CACHE_TTL_MILLIS);
+            throw e;
+        }
+        unreadable.remove(id);
         BankAccount result = stored != null ? stored : new BankAccount(id, 0.0, levels.getStartingLevel(), 0L);
         cache.put(id, new Cached(result, now + CACHE_TTL_MILLIS));
         if (cache.size() > CACHE_SWEEP_AT) {
             cache.values().removeIf(entry -> now >= entry.expiresAt());
         }
         return result;
+    }
+
+    /** Whether the account can be read right now. Check it before anything that shows or moves its money. */
+    public boolean readable(String id) {
+        try {
+            account(id);
+            return true;
+        } catch (StorageException e) {
+            return false;
+        }
     }
 
     // One locked movement in the store; the cache is refreshed from what it found or wrote. Vault money moves
@@ -215,8 +241,10 @@ public final class BankService {
     public void invalidate(String id) {
         if (id == null) {
             cache.clear();
+            unreadable.clear();
         } else {
             cache.remove(id);
+            unreadable.remove(id);
         }
     }
 
@@ -236,9 +264,21 @@ public final class BankService {
         return currencySymbol() + String.format(Locale.US, "%,.2f", amount);
     }
 
-    public CompletableFuture<Reason> deposit(Player purse, String id, double amount) {
+    /** A deposit's result: why it was refused, or null and how much the account took (it may have had room for less). */
+    public record Deposit(Reason refusal, double credited) {
+    }
+
+    public CompletableFuture<Deposit> deposit(Player purse, String id, double amount) {
+        double[] credited = {0};
+        return deposit(purse, id, amount, credited).thenApply(refusal -> new Deposit(refusal, credited[0]));
+    }
+
+    private CompletableFuture<Reason> deposit(Player purse, String id, double amount, double[] credited) {
         if (!available()) {
             return refused("unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         amount = round(amount);
         double min = levels.config().getDouble("settings.min-transaction", 0.01);
@@ -293,6 +333,7 @@ public final class BankService {
             if (unused > 0) {
                 vault.deposit(purse, unused);   // the bank filled up elsewhere meanwhile
             }
+            credited[0] = outcome.amount();
             audit.deposited(id, purse.getUniqueId(), purse.getName(), outcome.amount(), outcome.account().balance());
             return null;
         }));
@@ -304,6 +345,10 @@ public final class BankService {
      * economy, or the ledger write failed), in which case nothing moved.
      */
     public double payOutAll(Player purse, String id, String note) {
+        invalidate(id);   // an old or failed read must not settle the payout as "nothing to pay"
+        if (!readable(id)) {
+            return -1;
+        }
         if (account(id).balance() <= 0) {
             return 0;
         }
@@ -399,7 +444,7 @@ public final class BankService {
 
     /** Delete the savings and the purse a former coop member left behind and nobody claimed. */
     public void discard(String id, UUID shadow) {
-        if (account(id).balance() > 0) {
+        if (!readable(id) || account(id).balance() > 0) {
             String note = note("forfeit-expired");
             BankOutcome outcome = transactNow(id, locked -> locked.balance() <= 0 ? BankOutcome.refuse(locked, null)
                     : BankOutcome.write(locked.withBalance(0.0), "FORFEIT_EXPIRED", round(locked.balance()), note));
@@ -415,6 +460,9 @@ public final class BankService {
     public CompletableFuture<Reason> withdraw(Player purse, String id, double amount) {
         if (!available()) {
             return refused("unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         double wanted = round(amount);
         double min = levels.config().getDouble("settings.min-transaction", 0.01);
@@ -462,6 +510,9 @@ public final class BankService {
     public CompletableFuture<Reason> upgrade(Player purse, String id) {
         if (!available()) {
             return refused("unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         BankAccount account = account(id);
         BankLevel next = levels.getNextLevel(account.level()).orElse(null);
@@ -541,6 +592,9 @@ public final class BankService {
     public CompletableFuture<Reason> claimInterest(Player claimer, String id) {
         if (!available()) {
             return refused("interest-unavailable");
+        }
+        if (!readable(id)) {
+            return refused("unreadable");
         }
         if (interestSecondsRemaining(id) > 0) {
             return refused("interest-not-ready");

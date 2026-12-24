@@ -172,6 +172,14 @@ public final class GuiManager implements Listener {
      * on) that the dynamic fill can read back off the canvas.
      */
     public void open(Player player, String menuId, String context) {
+        if (menuId.equals(PROFILES)) {
+            plugin.profiles().whenListed(player, () -> openNow(player, menuId, context));
+            return;
+        }
+        openNow(player, menuId, context);
+    }
+
+    private void openNow(Player player, String menuId, String context) {
         MenuTemplate template = byId.get(menuId);
         if (template == null) {
             plugin.getLogger().warning("Tried to open unknown menu '" + menuId + "'.");
@@ -181,6 +189,10 @@ public final class GuiManager implements Listener {
                 && !plugin.bank().available()) {
             // an empty bank menu with no buttons looks broken; say why instead
             plugin.messages().send(player, plugin.bank().levels().isEmpty() ? "bank.disabled" : "bank.result.unavailable");
+            return;
+        }
+        if ((menuId.equals(BANK_PERSONAL) || menuId.equals(COOP_BANK)) && !bankReadable(player, menuId.equals(COOP_BANK))) {
+            plugin.messages().send(player, "bank.result.unreadable");
             return;
         }
         Map<String, String> placeholders = placeholders(player);
@@ -390,6 +402,9 @@ public final class GuiManager implements Listener {
                     current.setSetting(setting, enabled);
                     plugin.islands().writeIsland(current,
                             () -> plugin.storage().updateIslandSetting(current.id(), setting.key(), enabled));
+                    if (setting == IslandSetting.VISITORS_ALLOWED && !enabled) {
+                        plugin.islands().evacuateVisitors(current, plugin.messages().raw("island.closed-to-visitors"));
+                    }
                     open(viewer, SETTINGS);
                 });
             }
@@ -883,6 +898,12 @@ public final class GuiManager implements Listener {
         });
     }
 
+    private boolean bankReadable(Player player, boolean coop) {
+        Profile profile = plugin.profiles().getActiveProfile(player);
+        return profile == null || plugin.bank().readable(coop ? BankService.coopId(profile.id())
+                : BankService.personalId(profile.id(), player.getUniqueId()));
+    }
+
     private void fillBank(Player player, MenuTemplate template, MenuCanvas canvas, boolean coop) {
         Profile profile = plugin.profiles().getActiveProfile(player);
         if (profile == null) {
@@ -939,6 +960,10 @@ public final class GuiManager implements Listener {
             int withdrawAll = place(canvas, text.slot("buttons.withdraw-all"),
                     button(text, "buttons.withdraw-all", "lore", ph()));
             onClick(canvas, withdrawAll, (viewer, right) -> {
+                if (!bank.readable(accountId)) {
+                    plugin.messages().send(viewer, "bank.result.unreadable");
+                    return;
+                }
                 long amount = (long) Math.floor(bank.account(accountId).balance());
                 if (amount < 1) {
                     plugin.messages().send(viewer, "bank.nothing-to-withdraw");
@@ -1066,9 +1091,15 @@ public final class GuiManager implements Listener {
             return;
         }
         BankService bank = plugin.bank();
-        CompletableFuture<Reason> movement = deposit ? bank.deposit(viewer, accountId, amount)
-                : bank.withdraw(viewer, accountId, amount);
-        finishBank(viewer, menu, movement, deposit ? "bank.deposited" : "bank.withdrew", "amount", fmtCoins(amount));
+        if (!deposit) {
+            finishBank(viewer, menu, bank.withdraw(viewer, accountId, amount), "bank.withdrew", "amount", fmtCoins(amount));
+            return;
+        }
+        String[] shown = {"amount", fmtCoins(amount)};
+        finishBank(viewer, menu, bank.deposit(viewer, accountId, amount).thenApply(done -> {
+            shown[1] = fmtCoins(done.credited());   // a nearly full bank takes less than was asked for
+            return done.refusal();
+        }), "bank.deposited", shown);
     }
 
     // Reply and reopen the menu once a bank movement finishes (on the main thread). Clicks while one is running

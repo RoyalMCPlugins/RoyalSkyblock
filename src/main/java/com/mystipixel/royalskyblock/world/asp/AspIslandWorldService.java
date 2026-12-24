@@ -17,6 +17,8 @@ import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 
 import java.io.File;
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -52,7 +54,10 @@ public final class AspIslandWorldService implements IslandWorldService {
                         "Advanced Slime Paper API not found. RoyalSkyblock requires the server to run "
                                 + "the ASP fork (aspaper), not vanilla Paper.", t);
             }
-            this.loader = new SaveTrackingLoader(buildLoader());
+            SlimeLoader source = buildLoader();
+            // only a source other servers share can be overwritten from here
+            this.loader = source instanceof RsbMysqlLoader
+                    ? new SaveTrackingLoader(source, this::refuseLostIsland) : new SaveTrackingLoader(source);
             plugin.getLogger().info("Island world backend ready (ASP, source="
                     + plugin.conf().getString("world.slime-data-source", "file") + ").");
         }, async);
@@ -280,6 +285,18 @@ public final class AspIslandWorldService implements IslandWorldService {
         if (outcome != null && outcome.error() != null) {
             throw new IllegalStateException("Failed to save island world '" + world.getName() + "': "
                     + outcome.error().getMessage(), outcome.error());
+        }
+    }
+
+    private void refuseLostIsland(String worldName) throws IOException {
+        boolean allowed;
+        try {
+            allowed = plugin.islands().maySave(worldName);
+        } catch (SQLException e) {
+            throw new IOException("could not check which server hosts it: " + e.getMessage(), e);
+        }
+        if (!allowed) {
+            throw new IOException("another server has taken this island since, so this copy was not saved");
         }
     }
 

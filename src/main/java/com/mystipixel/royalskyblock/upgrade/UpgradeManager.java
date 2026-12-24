@@ -246,7 +246,13 @@ public final class UpgradeManager {
                 return done(PurchaseResult.CANT_AFFORD);
             }
             Integer radius = radiusFor(def, pu.targetTier());
-            return onDb("finish upgrade", () -> plugin.storage().completePending(pu, radius)).thenApply(completed -> {
+            return onDb("finish upgrade", () -> plugin.storage().completePending(pu, radius)).handle((completed, error) -> {
+                if (error != null) {
+                    plugin.currency().refund(player, skipCost);
+                    plugin.getLogger().warning("Could not skip upgrade " + def.key() + " on island " + islandId
+                            + " (the cost was refunded): " + error.getMessage());
+                    return PurchaseResult.FAILED;
+                }
                 if (!completed) {
                     // the timer ran out and the hosting server finished it meanwhile
                     plugin.currency().refund(player, skipCost);

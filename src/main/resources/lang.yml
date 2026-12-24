@@ -49,6 +49,7 @@ messages:
     kicked-guests: "&aKicked &e%count% &aguest(s) from your island."
     # Fills %error% of the failure messages when the island is open on another server sharing the database.
     hosted-elsewhere: "the island is open on server &e%server%&7 right now; join that server, or try again once everyone has left it"
+    closed-to-visitors: "&eThis island was closed to visitors, so you were sent to spawn."
     host-lost: "&cAnother server took over this island, so you were moved off it. Rejoin it from there."
 
   home:
@@ -146,6 +147,7 @@ messages:
     delete-bank-separator: "&c, &f"
     # Why a profile couldn't be created, shown as %error% in create-failed.
     errors:
+      switching: "You are already switching profiles."
       limit: "You've reached the profile limit (%max%)."
       name-length: "Profile names must be 1-16 characters."
       name-chars: "Profile names may only use letters, digits, spaces, _ and -."
@@ -262,6 +264,7 @@ messages:
     # lang.yml still has an old key, its text is used until you edit the new key.
     result:
       unavailable: "&cThe bank is unavailable (no economy plugin)."
+      unreadable: "&cYour bank account can't be read right now. Nothing was moved; try again in a moment."
       interest-unavailable: "&cThe bank is unavailable."
       deposit-failed: "&cDeposit failed."
       purse-full: "&cYour purse couldn't take that much (is it at its limit?). Nothing was withdrawn."

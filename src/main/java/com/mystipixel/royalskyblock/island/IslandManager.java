@@ -12,6 +12,7 @@ import com.mystipixel.royalskyblock.data.IslandHostLock;
 import com.mystipixel.royalskyblock.data.SqlStorage;
 import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.data.StorageException;
+import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -56,6 +57,9 @@ public final class IslandManager {
     private final Map<UUID, CompletableFuture<Island>> creating = new ConcurrentHashMap<>();
     // null on stores nothing else writes to (eco storage)
     private volatile @Nullable VersionPoller<UUID> poller;
+    // loads in flight by island, so a second request joins the first: the server refuses to load a world twice
+    private final Map<UUID, CompletableFuture<World>> loading = new ConcurrentHashMap<>();
+
     // islands this server is claiming or loading right now, with how many loads are in flight for each
     private final Map<UUID, Integer> claiming = new ConcurrentHashMap<>();
     // world uid to the island id its name carries, or NOT_ISLAND; cleared when the config (and so the prefix) changes
@@ -287,7 +291,11 @@ public final class IslandManager {
         }
         int radius = cached.radius();
         UUID profile = cached.profileId();
+        boolean open = cached.isEnabled(IslandSetting.VISITORS_ALLOWED);
         cached.copyFrom(fresh);
+        if (open && !cached.isEnabled(IslandSetting.VISITORS_ALLOWED)) {
+            evacuateVisitors(cached, plugin.messages().raw("island.closed-to-visitors"));   // closed on another server
+        }
         if (!profile.equals(fresh.profileId())) {
             profileToIsland.remove(profile, id);
             profileToIsland.put(fresh.profileId(), id);
@@ -393,6 +401,24 @@ public final class IslandManager {
             }));
         }
         UUID id = island.id();
+        CompletableFuture<World> load = new CompletableFuture<>();
+        CompletableFuture<World> running = loading.putIfAbsent(id, load);
+        if (running != null) {
+            return running;
+        }
+        claimAndLoad(island).whenComplete((world, error) -> {
+            loading.remove(id);
+            if (error != null) {
+                load.completeExceptionally(error);
+            } else {
+                load.complete(world);
+            }
+        });
+        return load;
+    }
+
+    private CompletableFuture<World> claimAndLoad(Island island) {
+        UUID id = island.id();
         beginClaim(id);
         return claimHost(id, true)
                 .thenCompose(claim -> worlds.loadIsland(island.worldName()).thenCompose(world -> onMain(() -> {
@@ -447,6 +473,25 @@ public final class IslandManager {
                 return null;
             });
         }
+    }
+
+    /**
+     * Whether a save of this world may be written: false once another server has taken the island, whose copy a
+     * save from here would overwrite. True for worlds that are not islands. Reads the database.
+     */
+    public boolean maySave(String worldName) throws java.sql.SQLException {
+        if (!(storage instanceof SqlStorage sql) || !sql.shared()) {
+            return true;
+        }
+        UUID islandId = islandIdOf(worldName,
+                plugin.conf().getString("world.world-name-prefix", "island_"));
+        if (NOT_ISLAND.equals(islandId)) {
+            islandId = islandIdByStoredName(worldName);
+        }
+        if (islandId == null) {
+            throw new java.sql.SQLException("the island of world " + worldName + " could not be looked up");
+        }
+        return NOT_ISLAND.equals(islandId) || sql.hosts().renewIfHeld(islandId);
     }
 
     /** Lets another server host the island at once. Call after its world is unloaded here. */
@@ -803,12 +848,26 @@ public final class IslandManager {
 
     /** Move everyone in the named world to the configured spawn/hub. Main thread only. */
     public void evacuate(String worldName, String message) {
+        evacuate(worldName, message, player -> true);
+    }
+
+    /** Sends everyone who is not on the island's roster to spawn. Staff with the bypass permission stay. */
+    public void evacuateVisitors(Island island, String message) {
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        evacuate(island.worldName(), message, player -> !player.hasPermission("royalskyblock.bypass")
+                && (profile == null || !profile.isMember(player.getUniqueId())));
+    }
+
+    private void evacuate(String worldName, String message, java.util.function.Predicate<Player> leaves) {
         World world = plugin.getServer().getWorld(worldName);
         if (world == null || world.getPlayers().isEmpty()) {
             return;
         }
         Location fallback = resolveSpawnLocation();
         for (Player online : new ArrayList<>(world.getPlayers())) {
+            if (!leaves.test(online)) {
+                continue;
+            }
             if (fallback != null) {
                 online.teleport(fallback);
             }

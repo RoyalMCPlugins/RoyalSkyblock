@@ -1,5 +1,6 @@
 package com.mystipixel.royalskyblock.command;
 
+import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.config.ContentSplitter;
 import com.mystipixel.royalskyblock.config.YamlFiles;
@@ -142,7 +143,35 @@ public final class IslandCommand {
             handleHome(player);
             return;
         }
-        UUID targetActive = plugin.profiles().peekActiveProfileId(targetId);
+        DbExecutor db = plugin.db();
+        if (db == null) {
+            visit(player, targetName, plugin.profiles().peekActiveProfileId(targetId));
+            return;
+        }
+        // an offline player's profile and island may have to be read first
+        db.submit("find the island of " + targetId, () -> {
+            UUID active = plugin.profiles().peekActiveProfileId(targetId);
+            return new Visited(active, active == null ? null : plugin.storage().getIslandByProfile(active));
+        }).whenCompleteAsync((found, error) -> {
+            if (org.bukkit.Bukkit.getPlayer(player.getUniqueId()) != player) {   // gone, or relogged since
+                return;
+            }
+            if (error != null) {
+                plugin.getLogger().warning("Could not find the island of " + targetName + ": " + error.getMessage());
+                plugin.messages().send(player, "visit.failed", "player", targetName, "error", rootMessage(error));
+                return;
+            }
+            if (found.island() != null) {
+                plugin.islands().preloaded(found.island());
+            }
+            visit(player, targetName, found.profile());
+        }, db.mainThread());
+    }
+
+    private record Visited(@Nullable UUID profile, @Nullable Island island) {
+    }
+
+    private void visit(Player player, String targetName, @Nullable UUID targetActive) {
         Island island = targetActive == null ? null : plugin.islands().getIslandByProfile(targetActive);
         if (island == null) {
             plugin.messages().send(player, "visit.no-target-island", "player", targetName);
@@ -248,6 +277,10 @@ public final class IslandCommand {
     }
 
     void profileList(Player player) {
+        plugin.profiles().whenListed(player, () -> showProfiles(player));
+    }
+
+    private void showProfiles(Player player) {
         List<Profile> profiles = plugin.profiles().getProfiles(player.getUniqueId());
         UUID active = plugin.profiles().getActiveProfileId(player.getUniqueId());
         int max = plugin.conf().getInt("profiles.max-profiles", 3);
@@ -294,7 +327,11 @@ public final class IslandCommand {
             plugin.messages().send(player, "profile.switch-usage");
             return;
         }
-        Profile target = findProfile(player, args[2], "switch");
+        plugin.profiles().whenListed(player, () -> switchTo(player, args[2]));
+    }
+
+    private void switchTo(Player player, String query) {
+        Profile target = findProfile(player, query, "switch");
         if (target == null) {
             return;
         }
@@ -313,7 +350,11 @@ public final class IslandCommand {
             plugin.messages().send(player, "profile.delete-usage");
             return;
         }
-        Profile target = findProfile(player, args[2], "delete");
+        plugin.profiles().whenListed(player, () -> deleteProfile(player, args[2]));
+    }
+
+    private void deleteProfile(Player player, String query) {
+        Profile target = findProfile(player, query, "delete");
         if (target == null) {
             return;
         }

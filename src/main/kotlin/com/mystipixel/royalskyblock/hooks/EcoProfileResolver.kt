@@ -16,6 +16,22 @@ object EcoProfileResolver {
 
     private const val RESOLVER_CLASS = "com.willfp.eco.core.data.PlayerProfileResolver"
 
+    // each online player's profile as the plugin began to shut down; null while it runs
+    @Volatile
+    private var frozen: Map<UUID, UUID>? = null
+
+    /**
+     * From here on answer from the profiles players are on now. eco and its plugins may still save players after
+     * this plugin has closed its storage, and that data must land on the same profile.
+     */
+    @JvmStatic
+    fun freeze(plugin: RoyalSkyblockPlugin) {
+        val profiles = plugin.profilesOrNull() ?: return
+        frozen = plugin.server.onlinePlayers.mapNotNull { player ->
+            profiles.loadedActiveProfileId(player.uniqueId)?.let { player.uniqueId to it }
+        }.toMap()
+    }
+
     /**
      * Install the resolver.
      *
@@ -42,12 +58,16 @@ object EcoProfileResolver {
             }
         }
 
+        frozen = null
         return runCatching { setter.invoke(eco, resolver) }.isSuccess
     }
 
     // The UUID a player's data belongs to: their active profile's shadow, or their own when no profile
     // can be determined (startup, or never picked one).
     private fun resolve(plugin: RoyalSkyblockPlugin, player: OfflinePlayer): UUID {
+        frozen?.let { last ->
+            return last[player.uniqueId]?.let { EcoProfileBridge.shadowUuid(player.uniqueId, it) } ?: player.uniqueId
+        }
         val profiles = plugin.profilesOrNull() ?: return player.uniqueId
         // offline players are not added to the online cache: see ProfileManager.peekActiveProfileId
         val active = (if (player.isOnline) profiles.getActiveProfileId(player.uniqueId)

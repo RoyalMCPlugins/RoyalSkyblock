@@ -74,6 +74,11 @@ public final class PlayerStateService {
         return written;
     }
 
+    /** A save of this row that is still queued, or null. Any thread. */
+    public @Nullable ProfileData pendingData(UUID profileId, UUID player) {
+        return rows.pending(profileId, player);
+    }
+
     /** The player's saved row of a profile, including a queued save not yet written. Any thread. */
     public @Nullable ProfileData savedData(UUID profileId, UUID player) {
         ProfileData queued = rows.pending(profileId, player);
@@ -134,6 +139,19 @@ public final class PlayerStateService {
                 player.getHealth(),
                 player.getFoodLevel(),
                 player.getSaturation());
+    }
+
+    // effects this long are kept up by a plugin or an admin, not brewed; clearing them would switch a perk off
+    private static final int KEPT_EFFECT_TICKS = 24 * 60 * 60 * 20;
+
+    /** Drops what a player would otherwise carry from one profile to the next: potion effects and absorption. */
+    public void clearCarriedOver(Player player) {
+        for (org.bukkit.potion.PotionEffect effect : List.copyOf(player.getActivePotionEffects())) {
+            if (!effect.isInfinite() && effect.getDuration() < KEPT_EFFECT_TICKS) {
+                player.removePotionEffect(effect.getType());
+            }
+        }
+        player.setAbsorptionAmount(0);
     }
 
     /** Load {@code profileId}'s saved data (or a fresh slate) onto the player, plus its eco shadow. */

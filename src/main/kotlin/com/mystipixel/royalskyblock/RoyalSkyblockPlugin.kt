@@ -557,6 +557,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     }
 
     override fun handleDisable() {
+        EcoProfileResolver.freeze(this)
         // Save everyone online and every loaded island synchronously: the scheduler is stopping, so the
         // normal async saves won't run.
         var savedPlayers = 0

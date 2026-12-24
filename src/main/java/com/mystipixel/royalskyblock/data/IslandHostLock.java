@@ -126,6 +126,23 @@ public final class IslandHostLock {
         }
     }
 
+    /**
+     * Extends this server's claim, also a lapsed one that nobody else took since. False once another server has had
+     * the island, even if it gave it up again: its saved copy is the newer one. Never takes a new claim.
+     */
+    public boolean renewIfHeld(UUID islandId) throws SQLException {
+        String sql = "UPDATE " + TABLE + " SET expires_at = " + db.dialect().nowMillis() + " + ?"
+                + " WHERE island_id = ? AND holder = ?";
+        return db.inTransaction(tx -> {
+            try (PreparedStatement statement = tx.connection().prepareStatement(sql)) {
+                statement.setLong(1, ttl.toMillis());
+                statement.setString(2, islandId.toString());
+                statement.setString(3, serverId);
+                return statement.executeUpdate() > 0;
+            }
+        });
+    }
+
     /** Gives the island up so another server can host it at once. Does nothing unless this server holds it. */
     public void release(UUID islandId) throws SQLException {
         String sql = "UPDATE " + TABLE + " SET holder = '', expires_at = 0 WHERE island_id = ? AND holder = ?";

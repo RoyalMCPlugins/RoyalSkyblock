@@ -170,7 +170,11 @@ public final class IslandPlaceholders {
         if (profileId == null || !plugin.bank().available()) {
             return 0.0;
         }
-        return plugin.bank().balance(BankService.personalId(profileId, uuid));
+        try {
+            return plugin.bank().balance(BankService.personalId(profileId, uuid));
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            return 0.0;   // display only
+        }
     }
 
     private static String formatWhole(double value) {

@@ -2,6 +2,8 @@ package com.mystipixel.royalskyblock.listener;
 
 import com.destroystokyo.paper.event.player.PlayerConnectionCloseEvent;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -61,13 +63,20 @@ public final class ProfileListener implements Listener {
         // Send players to spawn on join, except anyone who logged out on their own island. Deferred a tick so
         // it runs after the join teleport settles.
         if (plugin.conf().getBoolean("spawn.teleport-on-join", true)
-                && plugin.islands().getIslandByWorld(player.getWorld()) == null) {
+                && !onOwnIsland(player)) {
             Bukkit.getScheduler().runTask(plugin, () -> {
-                if (player.isOnline() && plugin.islands().getIslandByWorld(player.getWorld()) == null) {
+                if (player.isOnline() && !onOwnIsland(player)) {
                     plugin.islands().sendToSpawn(player);
                 }
             });
         }
+    }
+
+    // a visitor who logged out on someone's island goes to spawn: it may be private by now
+    private boolean onOwnIsland(Player player) {
+        Island island = plugin.islands().getIslandByWorld(player.getWorld());
+        return island != null && (player.hasPermission("royalskyblock.bypass")
+                || plugin.profiles().actingRole(player.getUniqueId(), island) != IslandRole.VISITOR);
     }
 
     // bedless/anchorless deaths respawn at the configured spawn; a bed or anchor is respected
@@ -76,7 +85,10 @@ public final class ProfileListener implements Listener {
         if (!plugin.conf().getBoolean("spawn.teleport-on-join", true)) {
             return; // spawn routing is handed off to another plugin
         }
-        if (event.isBedSpawn() || event.isAnchorSpawn()) {
+        Island bedIsland = plugin.islands().getIslandByWorld(event.getRespawnLocation().getWorld());
+        boolean foreign = bedIsland != null && plugin.profiles().actingRole(event.getPlayer().getUniqueId(), bedIsland)
+                == IslandRole.VISITOR;   // the bed belongs to another of their profiles, or a coop they left
+        if ((event.isBedSpawn() || event.isAnchorSpawn()) && !foreign) {
             return; // respect the player's own bed / anchor
         }
         Location spawn = plugin.islands().resolveSpawnLocation();

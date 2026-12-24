@@ -105,6 +105,9 @@ public interface Storage {
 
     boolean setMemberRole(UUID profileId, UUID member, IslandRole role);
 
+    /** Updates the player's name on every roster that still has an older one. */
+    void renameMember(UUID member, String name);
+
     /** Makes newOwner the owner and steps oldOwner down to co-owner, together. */
     boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner);
 
@@ -121,6 +124,12 @@ public interface Storage {
     @Nullable UUID getActiveProfile(UUID player);
 
     void setActiveProfile(UUID player, UUID profileId);
+
+    /** The highest island level this player was ever paid for on any profile ({@code rewards-per: player}). */
+    int getPaidLevel(UUID player);
+
+    /** Raises {@link #getPaidLevel}; never lowers it. */
+    void raisePaidLevel(UUID player, int level);
 
     /** When the player last deleted an island, in epoch milliseconds; 0 if never or if it can't be read. */
     long getLastIslandReset(UUID player);

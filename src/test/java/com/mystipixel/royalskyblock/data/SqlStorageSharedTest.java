@@ -478,6 +478,74 @@ class SqlStorageSharedTest {
     }
 
     @Test
+    void aSaveIsRefusedOnceAnotherServerHostsTheIsland() throws Exception {
+        SqlStorage a = open("a", java.time.Duration.ofMillis(500));
+        SqlStorage b = open("b", java.time.Duration.ofMillis(500));
+        UUID island = UUID.randomUUID();
+        assertFalse(a.hosts().renewIfHeld(island), "never claimed");
+        assertEquals(null, a.hosts().holderOf(island), "asking claims nothing");
+        assertTrue(a.hosts().tryAcquireOrRenew(island));
+        assertTrue(a.hosts().renewIfHeld(island));
+        assertFalse(b.hosts().renewIfHeld(island));
+        Thread.sleep(900);
+        assertTrue(a.hosts().renewIfHeld(island), "lapsed, but nobody took it");
+        assertFalse(b.hosts().tryAcquireOrRenew(island), "and asking renewed it");
+        Thread.sleep(900);
+        assertTrue(b.hosts().tryAcquireOrRenew(island));
+        assertFalse(a.hosts().renewIfHeld(island));
+        b.hosts().release(island);
+        assertFalse(a.hosts().renewIfHeld(island), "b saved a newer copy before it let go");
+    }
+
+    @Test
+    void aNewNameReachesEveryRosterAndNobodyElse() {
+        SqlStorage a = open("a");
+        UUID player = UUID.randomUUID();
+        Profile own = newProfile(a, player);
+        Profile coop = newProfile(a, UUID.randomUUID());
+        a.addMember(coop.id(), new ProfileMember(player, "Old", IslandRole.CO_OWNER, 2L), 5);
+        String owner = a.getProfile(coop.id()).member(coop.owner()).name();
+        long version = a.getProfile(coop.id()).version();
+        a.renameMember(player, "New");
+        assertEquals("New", a.getProfile(own.id()).member(player).name());
+        assertEquals("New", a.getProfile(coop.id()).member(player).name());
+        assertEquals(IslandRole.CO_OWNER, a.getProfile(coop.id()).roleOf(player));
+        assertEquals(owner, a.getProfile(coop.id()).member(coop.owner()).name());
+        assertEquals(version + 1, a.getProfile(coop.id()).version(), "other servers reload the roster");
+        a.renameMember(player, "New");
+        assertEquals(version + 1, a.getProfile(coop.id()).version(), "nothing written when it is current");
+    }
+
+    @Test
+    void aBankThatCannotBeReadIsNotAnEmptyOne() throws Exception {
+        SqlStorage a = open("a");
+        assertEquals(null, a.getBankAccount("p:none"));
+        try (java.sql.Connection c = a.dataSource().getConnection(); java.sql.Statement st = c.createStatement()) {
+            st.executeUpdate("ALTER TABLE bank_accounts RENAME TO bank_accounts_gone");
+        }
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(StorageException.class, () -> a.getBankAccount("p:none"));
+        } finally {
+            try (java.sql.Connection c = a.dataSource().getConnection(); java.sql.Statement st = c.createStatement()) {
+                st.executeUpdate("ALTER TABLE bank_accounts_gone RENAME TO bank_accounts");
+            }
+        }
+    }
+
+    @Test
+    void thePaidLevelOnlyRisesAndKeepsTheResetTime() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(0, a.getPaidLevel(player));
+        a.setLastIslandReset(player, 77L);
+        a.raisePaidLevel(player, 12);
+        b.raisePaidLevel(player, 5);
+        assertEquals(12, b.getPaidLevel(player));
+        assertEquals(77L, b.getLastIslandReset(player));
+    }
+
+    @Test
     void renewAllReportsLostIslands() throws Exception {
         SqlStorage a = open("a", java.time.Duration.ofMillis(500));
         SqlStorage b = open("b", java.time.Duration.ofMillis(500));
