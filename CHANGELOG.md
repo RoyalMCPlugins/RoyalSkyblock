@@ -1,3 +1,35 @@
+## 2026.52.1 - 2026-12-24
+
+### Before you update
+- **Back up first.** Copy `plugins/RoyalSkyblock/`, your database and your islands. A SQLite or MySQL database is upgraded at the first start, and older versions refuse to open it afterwards.
+- **Update these together:** RoyalSkyblock 2026.52.1, RoyalBazaar 2026.52.2 and royalskyblock-extensions 2026.52.0. RoyalGarden 2026.52.0 is built against this version too.
+- Servers that share one MySQL database have to be stopped and updated together.
+- A coop member now has member rights on the coop island only while the coop is their active profile. `island.protection.members-need-active-profile: false` brings back the old behaviour.
+- Resetting or deleting an island now respects the reset cooldown that was already in `config.yml`.
+- `perks/overseer.yml` now counts 7 minions instead of 10. Your own copy is not changed, so edit it if you use the EcoMinions extension.
+- Your gamemode files are not changed. If `ironman.yml` has no `blocked-features` list, its `blocked-commands` list is used: blocking `/ah`, `/bz` or `/trade` there now blocks that whole feature, also through menus and NPCs. Add `blocked-features` or `pickup-from-others` by hand if you want something else.
+
+### Features
+- Coop rules you can choose: what a member who leaves takes along (`coop.leaving.settlement`, payout or forfeit with `/is claim`) and who may kick (`coop.kick.mode`, owner or vote). By default the owner still kicks and a member who leaves is still paid out. With an economy that keeps a purse per profile, such as EcoBits, the payout now includes that purse.
+- Visitors: `/is expel`, `/is ban`, `/is unban`, `/is trust`, `/is untrust` and `/is guests`.
+- `/is chat` for coop members.
+- Staff commands: `/is admin info`, `tp`, `delete`, `transfer` and `bank`.
+- `blocked-features` in a gamemode file switches trading, auctions and the Bazaar off for a gamemode such as Ironman, however the player reaches them. Needs this release round of RoyalTrade, RoyalAuctions and RoyalBazaar.
+- `pickup-from-others` in a gamemode file can stop players picking up what others dropped. Off by default.
+- New placeholders for the top 10 islands, the coop bank, bank level, limit and interest time, role, visitors, and the time left on an upgrade.
+- An optional profile switch cooldown (`switch-cooldown-seconds`). Level rewards can count once per player instead of once per profile: add `rewards-per: player` to `levels.yml`.
+- Coins spent on island upgrades are reported to EconGuard when it is installed.
+- For developers: more events, island and profile lookups, build checks, confirmed saves, and extensions can add placeholders and `/is` subcommands.
+
+### Fixes
+- Items, coins and upgrades stay correct through crashes, reloads, restarts and profile switches.
+- Bank, upgrade and island actions no longer get stuck or lost when the server reloads at the same moment.
+- Level rewards go to the right profile.
+- Islands no longer load twice, and an island whose save wrote nothing stays loaded.
+- The plugin always uses the current Vault economy, also when it registers late.
+- Placeholders and lookups never make the server wait for the database.
+- Two running servers with the same server id are reported in the log.
+
 ## 2026.52.0 - 2026-12-23
 
 ### Features
