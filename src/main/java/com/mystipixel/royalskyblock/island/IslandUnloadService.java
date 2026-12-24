@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.island;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 
@@ -24,6 +25,7 @@ public final class IslandUnloadService {
     private static final long SCAN_WAIT_SECONDS = 150;
 
     private final RoyalSkyblockPlugin plugin;
+    private final ReloadSafeTasks tasks;
 
     // worldName to epoch millis it first became empty; present only while empty
     private final Map<String, Long> emptySince = new ConcurrentHashMap<>();
@@ -32,6 +34,12 @@ public final class IslandUnloadService {
 
     public IslandUnloadService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
+        this.tasks = new ReloadSafeTasks(plugin);
+    }
+
+    /** Goes on with the unloads a reload interrupted. From createTasks(). */
+    public void resumeUnloads() {
+        tasks.resume();
     }
 
     /** Main thread, on a timer. Only walks loaded islands. */
@@ -150,7 +158,7 @@ public final class IslandUnloadService {
         if (plugin.getServer().isPrimaryThread() || !plugin.isEnabled()) {
             action.run();
         } else {
-            plugin.getServer().getScheduler().runTask(plugin, action);
+            tasks.next(action);
         }
     }
 

@@ -4,13 +4,13 @@ import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.ChunkSnapshot;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
-import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -38,6 +38,7 @@ public final class LevelService {
 
     private final RoyalSkyblockPlugin plugin;
     private final LevelConfig config;
+    private final ReloadSafeTasks tasks;
 
     // island id to epoch millis of its last completed scan (for the cooldown)
     private final Map<UUID, Long> lastScan = new ConcurrentHashMap<>();
@@ -60,6 +61,12 @@ public final class LevelService {
     public LevelService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
         this.config = new LevelConfig(plugin);
+        this.tasks = new ReloadSafeTasks(plugin);
+    }
+
+    /** Goes on with the scans a reload interrupted. From createTasks(). */
+    public void resumeScans() {
+        tasks.resume();
     }
 
     public void reload() {
@@ -134,11 +141,12 @@ public final class LevelService {
 
         CompletableFuture<Double> result = new CompletableFuture<>();
         gatherSnapshots(world, minCX, maxCX, minCZ, maxCZ)
-                // A reload cancels the gather task and a chunk load may never finish (world unloaded mid-scan); the
-                // timeout routes both through the failure path, which releases the island.
+                // a chunk load may never finish (world unloaded mid-scan); the timeout routes it through the failure
+                // path, which releases the island
                 .orTimeout(SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .thenApplyAsync(snaps -> tally(snaps, cx, cz, r))  // heavy sum off the main thread
                 .thenAccept(totals -> runMain(() -> {             // model write and persist back on main
+                    scanning.remove(island.id());   // first, so a reward that fails can't leave the island locked
                     double level = config.levelFor(totals.points);
                     double before = island.level();
                     island.setLevel(level);
@@ -151,7 +159,6 @@ public final class LevelService {
                     int rewardLevel = island.rewardLevel();
                     plugin.islands().writeIsland(island,
                             () -> plugin.storage().updateIslandLevel(island.id(), level, rewardLevel));
-                    scanning.remove(island.id());
                     if (level != before) {
                         Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.IslandLevelChangeEvent(
                                 island.id(), island.profileId(), before, level));
@@ -331,37 +338,32 @@ public final class LevelService {
         AtomicInteger remaining = new AtomicInteger(coords.size());
         int perTick = config.chunksPerTick();
 
-        new BukkitRunnable() {
-            @Override
-            public void run() {
-                for (int n = 0; n < perTick && index.get() < coords.size(); n++) {
-                    int[] c = coords.get(index.getAndIncrement());
-                    // gen=false: never generate new terrain just to weigh it
-                    world.getChunkAtAsync(c[0], c[1], false).thenAccept(chunk -> {
-                        try {
-                            if (chunk != null) {
-                                // includeMaxBlockY=true (needed for getHighestBlockYAt); no biome/temp data.
-                                snaps.add(chunk.getChunkSnapshot(true, false, false));
-                            }
-                        } catch (Throwable ignored) {
-                            // snapshot failed for this chunk, count it as empty
-                        } finally {
-                            if (remaining.decrementAndGet() == 0) {
-                                done.complete(snaps);
-                            }
+        tasks.everyTick(() -> {
+            for (int n = 0; n < perTick && index.get() < coords.size(); n++) {
+                int[] c = coords.get(index.getAndIncrement());
+                // gen=false: never generate new terrain just to weigh it
+                world.getChunkAtAsync(c[0], c[1], false).thenAccept(chunk -> {
+                    try {
+                        if (chunk != null) {
+                            // includeMaxBlockY=true (needed for getHighestBlockYAt); no biome/temp data.
+                            snaps.add(chunk.getChunkSnapshot(true, false, false));
                         }
-                    }).exceptionally(ex -> {
+                    } catch (Throwable ignored) {
+                        // snapshot failed for this chunk, count it as empty
+                    } finally {
                         if (remaining.decrementAndGet() == 0) {
                             done.complete(snaps);
                         }
-                        return null;
-                    });
-                }
-                if (index.get() >= coords.size()) {
-                    cancel(); // all loads launched; completions finish the future
-                }
+                    }
+                }).exceptionally(ex -> {
+                    if (remaining.decrementAndGet() == 0) {
+                        done.complete(snaps);
+                    }
+                    return null;
+                });
             }
-        }.runTaskTimer(plugin, 0L, 1L);
+            return index.get() >= coords.size();   // all loads launched; completions finish the future
+        });
         return done;
     }
 
@@ -407,7 +409,7 @@ public final class LevelService {
         if (Bukkit.isPrimaryThread()) {
             runnable.run();
         } else {
-            Bukkit.getScheduler().runTask(plugin, runnable);
+            tasks.next(runnable);
         }
     }
 

@@ -27,6 +27,8 @@ final class ProfileRowWriter {
         final AtomicLong latest = new AtomicLong();
         // the newest queued data not yet written, so a read before the write lands still gets it
         volatile @Nullable Pending pending;
+        // a background write is running, so how it ends is not known yet
+        volatile boolean writing;
         // callers waiting to hear that a write covering their ticket landed
         final ConcurrentLinkedQueue<Waiter> waiters = new ConcurrentLinkedQueue<>();
 
@@ -140,7 +142,7 @@ final class ProfileRowWriter {
         });
     }
 
-    // a missing slot means the player quit after a newer save, which counts as superseded
+    // a missing slot means the player's rows were dropped after a newer save, which counts as superseded
     private void writeIfCurrent(Key key, long ticket, ProfileData data) {
         Slot slot = slots.get(key);
         if (slot == null) {
@@ -151,9 +153,11 @@ final class ProfileRowWriter {
                 return;   // superseded: the later write answers anyone waiting on this one
             }
             boolean written = false;
+            slot.writing = true;
             try {
                 written = storage.saveProfileData(key.profileId(), key.player(), data);
             } finally {
+                slot.writing = false;
                 slot.settle(ticket, written);
             }
             if (written) {
@@ -169,19 +173,9 @@ final class ProfileRowWriter {
         }
     }
 
-    // Drop a player's tickets once their final save is written (on quit). Queued older writes are then skipped.
-    void forget(UUID player) {
-        slots.entrySet().removeIf(entry -> {
-            if (!entry.getKey().player().equals(player)) {
-                return false;
-            }
-            entry.getValue().settle(Long.MAX_VALUE, false);   // its queued write will be skipped
-            return true;
-        });
-    }
-
-    // Like forget, after a final save that was queued: runs on the storage thread behind it, and keeps any row a
-    // newer session (a quick rejoin) has taken a ticket on since.
+    // Drop a player's tickets after their final save (on quit or at shutdown). Runs on the storage thread behind
+    // everything queued so far, which still gets written: a switch may have queued another profile's row. Keeps any
+    // row a newer session (a quick rejoin) has taken a ticket on since.
     void forgetQueued(UUID player) {
         long upTo = tickets.get();
         background.execute(() -> {
@@ -197,6 +191,16 @@ final class ProfileRowWriter {
                 }
             }
         });
+    }
+
+    // Once the storage thread was stopped: what it never got to is not in the store. A write it could not
+    // finish in time answers for itself when it ends.
+    void abandonQueued() {
+        for (Slot slot : slots.values()) {
+            if (!slot.writing) {
+                slot.settle(Long.MAX_VALUE, false);
+            }
+        }
     }
 
     int trackedRows() {
