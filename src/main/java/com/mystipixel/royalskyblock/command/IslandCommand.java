@@ -1004,6 +1004,10 @@ public final class IslandCommand {
             handleNpcOpen(sender, args);
             return;
         }
+        if (IslandAdminTools.ACTIONS.contains(action)) {
+            new IslandAdminTools(plugin, this::knownPlayer, this::onMain, this::rootMessage).run(sender, args);
+            return;
+        }
         plugin.messages().sendLines(sender, "admin.help");
     }
 

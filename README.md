@@ -141,6 +141,11 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is reload` | Reload all config, messages, and menus |
 | `/is admin status` | Dependency + config health panel (in-game) |
 | `/is admin border <blue\|red\|green\|off>` | Set the island border colour, live |
+| `/is admin info <player>` | Profile, members, island, upgrades and bank balances of a player's active profile |
+| `/is admin tp <player>` | Go to a player's island |
+| `/is admin delete <player> [confirm]` | Move a player's island into the trash |
+| `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
+| `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |
 | `/is admin testworld` | Diagnostic: ASP world round-trip |
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |

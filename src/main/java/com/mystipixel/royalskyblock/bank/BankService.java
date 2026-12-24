@@ -485,6 +485,31 @@ public final class BankService {
         }
     }
 
+    /**
+     * Staff: put an account at exactly {@code amount}, whatever its cap. Written to the ledger and the audit log.
+     * Completes on the main thread with the balance before, or -1 when it was not (or not certainly) written.
+     */
+    public CompletableFuture<Double> setBalance(String id, UUID holder, String holderName, double amount, String staff) {
+        double wanted = round(amount);
+        String note = note("admin-set", "player", staff);
+        long now = Instant.now().getEpochSecond();
+        double[] before = {0};
+        return transact(id, locked -> {
+            before[0] = round(locked.balance());
+            BankAccount updated = locked.withBalance(wanted);
+            if (locked.lastInterest() <= 0 && wanted > 0) {
+                updated = updated.withLastInterest(now).withInterestFloor(wanted);   // as a first deposit does
+            }
+            return BankOutcome.write(updated, "ADMIN_SET", round(Math.abs(wanted - before[0])), note);
+        }).thenApply(outcome -> {
+            if (!outcome.written()) {
+                return -1.0;
+            }
+            audit.setByStaff(holder, holderName, round(wanted - before[0]), wanted);
+            return before[0];
+        });
+    }
+
     public CompletableFuture<Reason> withdraw(Player purse, String id, double amount) {
         if (!available()) {
             return refused("unavailable");

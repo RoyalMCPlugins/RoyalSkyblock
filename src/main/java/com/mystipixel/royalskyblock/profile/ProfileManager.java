@@ -1995,11 +1995,20 @@ public final class ProfileManager {
         if (active.roleOf(actor.getUniqueId()) != IslandRole.OWNER || !active.owner().equals(actor.getUniqueId())) {
             return new Reason("coop.errors.transfer-not-owner");
         }
+        return transferOwnership(active, targetName);
+    }
+
+    /** As {@link #transferOwnership(Player, String)}, for staff: whoever owns the coop now, online or not. */
+    public @Nullable Reason transferOwnership(Profile active, String targetName) {
+        if (active.gamemode() != Gamemode.COOP) {
+            return new Reason("coop.errors.not-on-coop");
+        }
+        UUID owner = active.owner();
         ProfileMember target = memberByName(active, targetName);
         if (target == null) {
             return new Reason("coop.errors.no-member", "player", targetName);
         }
-        if (target.uuid().equals(actor.getUniqueId())) {
+        if (target.uuid().equals(owner)) {
             return new Reason("coop.errors.transfer-self");
         }
         // the coop counts towards the new owner's profile cap from now on
@@ -2007,10 +2016,10 @@ public final class ProfileManager {
         if (storage.getProfilesByOwner(target.uuid()).size() >= max) {
             return new Reason("coop.errors.transfer-profile-limit", "max", String.valueOf(max), "player", target.name());
         }
-        ProfileMember self = active.member(actor.getUniqueId());
-        long selfJoined = self != null ? self.joinedAt() : Instant.now().toEpochMilli();
-        return makeOwner(active, target, new ProfileMember(actor.getUniqueId(), actor.getName(), IslandRole.OWNER,
-                selfJoined)) ? null : new Reason("profile.errors.storage");
+        ProfileMember self = active.member(owner);
+        String name = Bukkit.getOfflinePlayer(owner).getName();
+        return makeOwner(active, target, new ProfileMember(owner, name != null || self == null ? name : self.name(),
+                IslandRole.OWNER, self != null ? self.joinedAt() : Instant.now().toEpochMilli())) ? null : new Reason("profile.errors.storage");
     }
 
     private ProfileMember memberByName(Profile profile, String name) {
