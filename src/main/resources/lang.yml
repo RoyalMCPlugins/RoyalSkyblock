@@ -71,8 +71,9 @@ messages:
     deleted: "&aYour island has been deleted."
     failed: "&cCouldn't delete your island: &7%error%"
     evicted: "&eThe island you were on has been deleted."
-    # %error% in failed, when another plugin stopped the delete
+    # Why a delete was refused, shown as %error% in failed (and in profile.delete-failed)
     errors:
+      cooldown: "You deleted an island recently: wait %time%&7 first."
       plugin-busy: "Something on the island is still being saved: wait a moment, then try again."
       plugin-refused: "%reason%"
 
@@ -151,6 +152,8 @@ messages:
       name-taken: "You already have a profile called %name%."
       storage: "Your profile data couldn't be read right now. Nothing was changed: try again in a minute."
       bank-busy: "A bank transaction is still running: wait a moment, then try again."
+      dead: "You can't switch profiles while dead."
+      switch-cooldown: "Wait %seconds%s before switching again."
       # another plugin is still saving something for the player (a trade, an outfit change)
       plugin-busy: "Something of yours is still being saved: wait a moment, then try again."
       # another plugin refused the switch and gave its own reason

@@ -63,6 +63,8 @@ public final class ProfileManager {
     private final Map<UUID, Long> listChanges = new ConcurrentHashMap<>();
     private static final long PROFILE_LIST_TTL_MILLIS = 30_000L;
     private final SaveRequests saveRequests = new SaveRequests(SAVE_REQUEST_COOLDOWN_MILLIS);
+    // kept through a relog, so quitting doesn't skip the wait; main thread only
+    private final Map<UUID, Long> lastSwitch = new java.util.HashMap<>();
     // callers of requestSaveTracked whose save was folded into one that has not run yet; main thread only
     private final Map<UUID, List<CompletableFuture<Boolean>>> saveWaiters = new java.util.HashMap<>();
     private final Map<UUID, Profile> profileCache = new ConcurrentHashMap<>();
@@ -996,7 +998,8 @@ public final class ProfileManager {
         // asked before the profile exists: a refused switch must not leave a new profile behind
         UUID current = getActiveProfileId(player.getUniqueId());
         if (current != null) {
-            Reason refused = plugin.bank().moving(player.getUniqueId()) ? new Reason("profile.errors.bank-busy")
+            Reason refused = player.isDead() ? new Reason("profile.errors.dead")
+                    : plugin.bank().moving(player.getUniqueId()) ? new Reason("profile.errors.bank-busy")
                     : askSwitch(player, current, profile.id(), ProfilePreSwitchEvent.Cause.COMMAND);
             if (refused != null) {
                 return CompletableFuture.failedFuture(new ReasonException(refused));
@@ -1045,6 +1048,17 @@ public final class ProfileManager {
         if (targetId.equals(current)) {
             return CompletableFuture.completedFuture(true);
         }
+        if (player.isDead()) {
+            // the new profile's health would be set on a dead player, and their drops are still being decided
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.dead")));
+        }
+        long waitMillis = plugin.conf().getLong("profiles.switch-cooldown-seconds", 0) * 1000L;
+        long sinceLast = System.currentTimeMillis() - lastSwitch.getOrDefault(uuid, 0L);
+        if (cause == ProfilePreSwitchEvent.Cause.COMMAND && sinceLast < waitMillis
+                && !player.hasPermission("royalskyblock.bypass")) {
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.switch-cooldown",
+                    "seconds", String.valueOf((waitMillis - sinceLast + 999) / 1000))));
+        }
         if (plugin.bank().moving(uuid)) {
             // its refund or payout would land in the next profile's purse
             return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.bank-busy")));
@@ -1087,6 +1101,7 @@ public final class ProfileManager {
         }
         storage.setActiveProfile(uuid, targetId);
         activeProfile.put(uuid, targetId);
+        lastSwitch.put(uuid, System.currentTimeMillis());
         state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
         Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, current, targetId));
         deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
@@ -1238,6 +1253,13 @@ public final class ProfileManager {
         // refused there, and nothing below may have happened by then.
         // fresh: a coop member on another server may have just created the island
         Island island = plugin.islands().getIslandByProfileFresh(targetId);
+        if (island != null) {
+            // throwing the island away with its profile is a reset too
+            Reason tooSoon = plugin.resetCooldown().refusal(player);
+            if (tooSoon != null) {
+                return CompletableFuture.failedFuture(new ReasonException(tooSoon));
+            }
+        }
         java.util.Set<UUID> formerMembers = target.members().stream().map(ProfileMember::uuid)
                 .filter(member -> !member.equals(uuid)).collect(java.util.stream.Collectors.toUnmodifiableSet());
         CompletableFuture<Void> claimed = island != null
@@ -1262,6 +1284,11 @@ public final class ProfileManager {
                     ? plugin.islands().deleteIsland(island.id())
                     : CompletableFuture.completedFuture(null);
             return worldDelete
+                    .thenRun(() -> {
+                        if (island != null) {
+                            plugin.resetCooldown().start(uuid);
+                        }
+                    })
                     .thenRun(() -> storage.deleteProfile(targetId))
                     .thenRun(() -> fireDeleted(targetId, uuid, formerMembers))
                     .thenApply(ignored -> true)
@@ -1599,8 +1626,8 @@ public final class ProfileManager {
         }
         switchProfile(online, landing, true, ProfilePreSwitchEvent.Cause.COOP_REMOVED).whenComplete((ok, error) -> {
             if (error != null && online.isOnline()) {
-                if (isBankBusy(error) && attempt < BANK_BUSY_RETRIES) {
-                    // a bank write of theirs is still in flight: try again shortly instead of kicking them
+                if (mayPass(error) && attempt < BANK_BUSY_RETRIES) {
+                    // a bank write of theirs is still in flight, or they are dead: try again shortly instead of kicking them
                     Bukkit.getScheduler().runTaskLater(plugin,
                             () -> moveOffProfileIfActive(player, profileId, attempt + 1), 20L);
                     return;
@@ -1616,9 +1643,11 @@ public final class ProfileManager {
 
     private static final int BANK_BUSY_RETRIES = 10;
 
-    private static boolean isBankBusy(Throwable error) {
+    // a refusal that goes away by itself within moments
+    private static boolean mayPass(Throwable error) {
         for (Throwable t = error; t != null; t = t.getCause()) {
-            if (t instanceof ReasonException re && "profile.errors.bank-busy".equals(re.reason().key())) {
+            if (t instanceof ReasonException re && ("profile.errors.bank-busy".equals(re.reason().key())
+                    || "profile.errors.dead".equals(re.reason().key()))) {
                 return true;
             }
         }

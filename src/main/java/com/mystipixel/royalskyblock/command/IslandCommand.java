@@ -208,6 +208,11 @@ public final class IslandCommand {
             plugin.messages().send(player, "island.no-permission-manage");
             return;
         }
+        Reason tooSoon = plugin.resetCooldown().refusal(player);
+        if (tooSoon != null) {
+            plugin.messages().send(player, "delete.failed", "error", plugin.messages().raw(tooSoon));
+            return;
+        }
         if (args.length < 2 || !args[1].equalsIgnoreCase("confirm")) {
             plugin.messages().sendPlain(player, "delete.warning");
             plugin.messages().sendPlain(player, "delete.confirm-hint");
@@ -220,6 +225,7 @@ public final class IslandCommand {
             if (error != null) {
                 plugin.messages().send(player, "delete.failed", "error", rootMessage(error));
             } else {
+                plugin.resetCooldown().start(player.getUniqueId());
                 plugin.messages().send(player, "delete.deleted");
             }
         }));

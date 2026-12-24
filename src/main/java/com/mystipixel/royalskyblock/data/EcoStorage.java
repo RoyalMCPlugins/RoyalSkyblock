@@ -69,6 +69,7 @@ public final class EcoStorage implements Storage {
     private final PersistentDataKey<List<String>> ownedKey;     // on rsb-player:<player>
     private final PersistentDataKey<List<String>> memberOfKey;  // on rsb-player:<player>
     private final PersistentDataKey<List<String>> payoutKey;    // on rsb-player:<player>
+    private final PersistentDataKey<String> lastResetKey;       // on rsb-player:<player>, epoch millis
 
     // full scans, on the server profile (nil UUID) so every node shares one list
     private final PersistentDataKey<List<String>> islandIndexKey;
@@ -94,6 +95,7 @@ public final class EcoStorage implements Storage {
         this.ownedKey = stringList("owned_profiles");
         this.memberOfKey = stringList("member_profiles");
         this.payoutKey = stringList("coop_payouts");
+        this.lastResetKey = string("last_island_reset");
 
         this.islandIndexKey = stringList("island_index");
         this.pendingIndexKey = stringList("pending_index");
@@ -562,6 +564,21 @@ public final class EcoStorage implements Storage {
     @Override
     public void deleteProfileData(UUID profileId, UUID playerUuid) {
         write(profileDataUuid(profileId, playerUuid), profileDataKey, Configs.empty());
+    }
+
+    @Override
+    public long getLastIslandReset(UUID player) {
+        String stored = orEmpty(read(derived("rsb-player", player.toString()), lastResetKey));
+        try {
+            return stored.isEmpty() ? 0L : Long.parseLong(stored);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    @Override
+    public void setLastIslandReset(UUID player, long atMillis) {
+        write(derived("rsb-player", player.toString()), lastResetKey, Long.toString(atMillis));
     }
 
     @Override

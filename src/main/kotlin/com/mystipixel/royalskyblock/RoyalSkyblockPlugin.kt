@@ -108,6 +108,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     private var profileManager: ProfileManager? = null
     private var stateService: PlayerStateService? = null
     private var gamemodeManager: GamemodeManager? = null
+    private val resetCooldown = com.mystipixel.royalskyblock.island.ResetCooldown(this)
     private val featureGate = com.mystipixel.royalskyblock.profile.FeatureGate(this)
     private var currencyService: CurrencyService? = null
     private var upgradeManager: UpgradeManager? = null
@@ -841,6 +842,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun perks(): PerkService = perkService!!
 
     fun gamemodes(): GamemodeManager = gamemodeManager!!
+
+    /** The wait between two island deletes. */
+    fun resetCooldown(): com.mystipixel.royalskyblock.island.ResetCooldown = resetCooldown
 
     /** Gamemode feature rules applied to other plugins' events. */
     fun featureGate(): com.mystipixel.royalskyblock.profile.FeatureGate = featureGate
