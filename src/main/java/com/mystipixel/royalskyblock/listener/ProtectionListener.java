@@ -12,8 +12,10 @@ import org.bukkit.block.Block;
 import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.entity.Animals;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.Event;
@@ -40,7 +42,9 @@ import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerUnleashEntityEvent;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.projectiles.ProjectileSource;
 
 import java.util.Set;
@@ -56,7 +60,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>{@code island.protection.visitor-mode}:
  * <ul>
  *   <li>{@code read-only} (default): a visitor may walk around, open doors, press buttons and ride
- *       things, but cannot take or change anything.</li>
+ *       things, but cannot take or change anything unless the island's own settings let visitors pick up items
+ *       or use the animals.</li>
  *   <li>{@code strict}: every interaction is refused.</li>
  * </ul>
  */
@@ -147,6 +152,15 @@ public final class ProtectionListener implements Listener {
     private boolean mayUse(World world) {
         Island island = plugin.islands().getIslandByWorld(world);
         return !strictMode() && (island == null || island.isEnabled(IslandSetting.VISITOR_USE));
+    }
+
+    // something the island's owner lets visitors take; both are off until they switch them on
+    private boolean mayTake(Player visitor, World world, IslandSetting setting) {
+        if (strictMode()) {
+            return false;
+        }
+        Island island = plugin.islands().getIslandByWorld(world);
+        return island != null && island.isEnabled(setting) && plugin.profiles().guestMayTake(visitor, island);
     }
 
     private boolean strictMode() {
@@ -262,6 +276,11 @@ public final class ProtectionListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onBucketFill(PlayerBucketFillEvent event) {
+        // milking an animal fires this too, after onInteractEntity let it through
+        boolean milk = event.getItemStack() != null && event.getItemStack().getType() == Material.MILK_BUCKET;
+        if (milk && mayTake(event.getPlayer(), event.getBlock().getWorld(), IslandSetting.VISITOR_ANIMALS)) {
+            return;
+        }
         if (!canBuildAt(event.getPlayer(), event.getBlock())) {
             event.setCancelled(true);
             deny(event.getPlayer());
@@ -316,12 +335,42 @@ public final class ProtectionListener implements Listener {
         }
     }
 
-    // right-clicking an entity (rotating a frame, trading, leashing); refused for visitors in both modes
+    // right-clicking an entity (rotating a frame, trading, leashing); refused for visitors in both modes, except
+    // using the animals where the owner allows it
     @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
     public void onInteractEntity(PlayerInteractEntityEvent event) {
-        if (!canBuild(event.getPlayer(), event.getRightClicked().getWorld())) {
+        Player player = event.getPlayer();
+        World world = event.getRightClicked().getWorld();
+        if (!canBuild(player, world) && !(event.getRightClicked() instanceof Animals animal
+                && usesAnimal(animal, player.getInventory().getItem(event.getHand()))
+                && mayTake(player, world, IslandSetting.VISITOR_ANIMALS))) {
             event.setCancelled(true);
             deny(event.getPlayer());
+        }
+    }
+
+    private static boolean usesAnimal(Animals animal, ItemStack held) {
+        // a click on a leashed animal lets it go
+        return !animal.isLeashed() && usesAnimal(animal.getType(), held.getType(), animal.isBreedItem(held));
+    }
+
+    // Milking, shearing and feeding farm animals. Anything else stays refused: food tames a wild cat or horse for the
+    // visitor, wins over a fox or ocelot, or lets them fly off on a happy ghast; shears turn a mooshroom into a cow.
+    static boolean usesAnimal(EntityType animal, Material held, boolean food) {
+        return switch (animal) {
+            case COW, GOAT -> food || held == Material.BUCKET;
+            case MOOSHROOM -> food || held == Material.BUCKET || held == Material.BOWL;
+            case SHEEP -> food || held == Material.SHEARS;
+            case PIG, CHICKEN, RABBIT, BEE, TURTLE -> food;
+            default -> false;
+        };
+    }
+
+    // shears let go of everything leashed to the animal they are used on
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onUnleash(PlayerUnleashEntityEvent event) {
+        if (!canBuild(event.getPlayer(), event.getEntity().getWorld())) {
+            event.setCancelled(true);
         }
     }
 
@@ -369,7 +418,8 @@ public final class ProtectionListener implements Listener {
         if (!(event.getEntity() instanceof Player player)) {
             return;
         }
-        if (!canBuild(player, event.getItem().getWorld())) {
+        World world = event.getItem().getWorld();
+        if (!canBuild(player, world) && !mayTake(player, world, IslandSetting.VISITOR_PICKUP)) {
             event.setCancelled(true);
             // no message: pickup fires constantly near drops
         }

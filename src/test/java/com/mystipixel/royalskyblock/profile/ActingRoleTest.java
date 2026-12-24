@@ -70,4 +70,15 @@ class ActingRoleTest {
         assertFalse(ProfileManager.trustedBuilder(coop, null, STRANGER, true, true), "profile not loaded yet");
         assertFalse(ProfileManager.trustedBuilder(coop, solo, MEMBER, true, true), "a member on another profile");
     }
+
+    @Test
+    void visitorsTakeThingsOnlyWhereNothingCanCrossIntoIronman() {
+        Profile coop = coop();
+        Profile solo = new Profile(UUID.randomUUID(), STRANGER, "Pear", Gamemode.SOLO, 1L);
+        Profile ironman = new Profile(UUID.randomUUID(), STRANGER, "Plum", Gamemode.IRONMAN, 1L);
+        assertTrue(ProfileManager.guestMayTake(coop, solo, STRANGER));
+        assertFalse(ProfileManager.guestMayTake(coop, ironman, STRANGER));
+        assertFalse(ProfileManager.guestMayTake(ironman, solo, MEMBER), "an Ironman island");
+        assertFalse(ProfileManager.guestMayTake(coop, solo, MEMBER), "a member on another profile");
+    }
 }

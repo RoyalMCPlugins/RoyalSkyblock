@@ -140,6 +140,19 @@ class EcoStorageRowsTest {
     }
 
     @Test
+    void coopHistoryRowsSurviveTheRoundTrip() {
+        var kicked = new com.mystipixel.royalskyblock.profile.CoopEvent(
+                com.mystipixel.royalskyblock.profile.CoopEvent.Type.KICK, java.util.UUID.randomUUID(), "Alex",
+                java.util.UUID.randomUUID(), "Steve", 5);
+        var left = new com.mystipixel.royalskyblock.profile.CoopEvent(
+                com.mystipixel.royalskyblock.profile.CoopEvent.Type.LEAVE, kicked.player(), "Alex", null, null, 6);
+        assertEquals(kicked, EcoStorage.readCoopEvent(EcoStorage.writeCoopEvent(kicked)));
+        assertEquals(left, EcoStorage.readCoopEvent(EcoStorage.writeCoopEvent(left)));
+        assertNull(EcoStorage.readCoopEvent("not;a;row"));
+        assertNull(EcoStorage.readCoopEvent("FROM_A_NEWER_VERSION;" + kicked.player() + ";Alex;;;5"));
+    }
+
+    @Test
     void forfeitRowsSurviveTheRoundTrip() {
         var open = new com.mystipixel.royalskyblock.profile.CoopForfeit(java.util.UUID.randomUUID(),
                 java.util.UUID.randomUUID(), "Gone_1", 5, 9, null);

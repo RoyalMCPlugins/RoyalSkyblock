@@ -125,8 +125,10 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is chat <message>` | Message the coop members online on this server |
 | `/is claim [player]` | Take what a removed member left with the coop (only with `coop.leaving.settlement: forfeit`) |
 | `/is transfer\|promote\|demote <player>` | Coop ownership / ranks |
+| `/is takeover` | A co-owner becomes the owner once the owner has been offline for `coop.kick.inactive-days` (not with `coop.kick.mode: vote`) |
+| `/is history` | Who joined, left, was removed or changed rank on the coop |
 | `/is manage` | Island management (spawns, kick-all, coop) |
-| `/is settings` | Island privacy / visitor settings |
+| `/is settings` | Island privacy / visitor settings: visits, doors and buttons, item pickup, animals, mob spawns |
 | `/is upgrade` | Island upgrades menu |
 | `/is level [recalc]` · `/is top` | Island level + leaderboard |
 | `/bank` | Your bank (personal, and the coop bank on a coop profile) |

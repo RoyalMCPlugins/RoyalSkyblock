@@ -56,7 +56,7 @@ slots:
       pitch: 1.2
 
 # How each island setting looks. The toggles fill the 0 slots in a fixed order:
-# visitors-allowed, listed, mob-spawns, visitor-use.
+# visitors-allowed, listed, mob-spawns, visitor-use, visitor-pickup, visitor-animals.
 settings:
   visitors-allowed:
     icon: oak_door
@@ -70,6 +70,15 @@ settings:
     icon: lever
     name: "&eVisitor Interaction"
     description: "Let visitors use doors, buttons and workbenches."
+  # these two are off until switched on, and never work for or with an Ironman profile
+  visitor-pickup:
+    icon: hopper
+    name: "&6Visitor Pickup"
+    description: "Let visitors pick up items lying on your island."
+  visitor-animals:
+    icon: wheat
+    name: "&dVisitor Animals"
+    description: "Let visitors milk, shear and feed your farm animals."
   mob-spawns:
     icon: zombie_head
     name: "&cMob Spawns"

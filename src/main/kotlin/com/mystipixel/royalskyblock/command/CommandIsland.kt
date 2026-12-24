@@ -78,6 +78,8 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin, integrations: Integ
         leaf("kick", complete = ::otherMembers) { s, a -> handlers.handleKick(s, a) }
         leaf("claim") { s, a -> handlers.handleClaim(s, a) }
         leaf("transfer", complete = ::otherMembers) { s, a -> handlers.handleTransfer(s, a) }
+        leaf("takeover") { s, _ -> handlers.handleTakeOver(s) }
+        leaf("history") { s, _ -> handlers.handleHistory(s) }
         leaf("promote", complete = ::otherMembers) { s, a -> handlers.handlePromote(s, a) }
         leaf("demote", complete = ::otherMembers) { s, a -> handlers.handleDemote(s, a) }
 

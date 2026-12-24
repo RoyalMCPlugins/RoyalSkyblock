@@ -127,3 +127,20 @@ entry:
     - "&7Status: %status%"
     - ""
     - "&cClick to remove from the island."
+  # the owner, for a co-owner who could take over (coop.kick in config.yml)
+  lore-replaceable:
+    - "&7Role: &f%role%"
+    - "&7Status: %status%"
+    - ""
+    - "&eAway for a long time? Click here."
+
+buttons:
+  history:
+    item: book name:"&e&lHistory"
+    lore:
+      - "&7Who joined, left, was removed"
+      - "&7or changed rank."
+      - ""
+      - "&eClick to view!"
+    row: 5
+    column: 7

@@ -1330,6 +1330,20 @@ public final class ProfileManager {
                 plugin.conf().getBoolean("island.trust.needs-member-online", true));
     }
 
+    /**
+     * Whether a visitor's own profile allows them to take things from this island, once its owner lets visitors:
+     * never from or to an Ironman profile, and never a member who is on another of their profiles. From memory only.
+     */
+    public boolean guestMayTake(Player visitor, Island island) {
+        UUID active = loadedActiveProfileId(visitor.getUniqueId());
+        return active != null && guestMayTake(cachedProfile(island.profileId()), cachedProfile(active),
+                visitor.getUniqueId());
+    }
+
+    static boolean guestMayTake(@Nullable Profile host, @Nullable Profile own, UUID visitor) {
+        return trustedBuilder(host, own, visitor, true, false);
+    }
+
     static boolean trustedBuilder(@Nullable Profile host, @Nullable Profile own, UUID player, boolean memberHere,
                                   boolean needsMember) {
         return host != null && own != null
@@ -1694,6 +1708,7 @@ public final class ProfileManager {
             case ADDED -> {
                 profile.putMember(joining);
                 joined = true;
+                record(profile, CoopEvent.Type.JOIN, joining, invite.inviter(), invite.inviterName());
             }
         }
         storage.removeCoopPayout(target.getUniqueId(), profile.id());
@@ -1871,8 +1886,11 @@ public final class ProfileManager {
         if (Bukkit.getPlayer(member.uuid()) != null) {
             return now;
         }
-        return Math.max(member.joinedAt(), Math.max(storage.lastSeen(member.uuid()),
-                Bukkit.getOfflinePlayer(member.uuid()).getLastSeen()));
+        long stored = storage.lastSeen(member.uuid());
+        // with nothing in a shared database, this server can't tell whether they play on another one
+        boolean blind = stored <= 0 && storage instanceof SqlStorage sql && sql.shared();
+        return CoopRules.lastSeen(member.joinedAt(), stored,
+                blind ? 0 : Bukkit.getOfflinePlayer(member.uuid()).getLastSeen(), now);
     }
 
     /** Leave the player's active Coop profile (non-owner only). Returns why not, or null on success. */
@@ -1923,6 +1941,13 @@ public final class ProfileManager {
             dropForfeit(coop.id(), uuid);
         }
         coop.removeMember(uuid);
+        ProfileMember by = cause == CoopMemberRemoveEvent.Cause.KICK ? coop.member(actor) : null;
+        record(coop, switch (cause) {
+            case VOTE_KICK -> CoopEvent.Type.VOTE_KICK;
+            case INACTIVE -> CoopEvent.Type.INACTIVE;
+            case LEAVE -> CoopEvent.Type.LEAVE;
+            default -> CoopEvent.Type.KICK;
+        }, member, by);
         storage.clearKickVotes(coop.id(), uuid);
         fireRemoved(coop, member, cause, actor, rules.forfeit()
                 ? CoopMemberRemoveEvent.Settlement.FORFEIT : CoopMemberRemoveEvent.Settlement.PAYOUT);
@@ -1931,6 +1956,27 @@ public final class ProfileManager {
         }
         settleRemoved(uuid, coop.id());
         return null;
+    }
+
+    // adds to the history members can open; by is null when nobody in the coop did it alone
+    private void record(Profile coop, CoopEvent.Type type, ProfileMember member, @Nullable ProfileMember by) {
+        record(coop, type, member, by == null ? null : by.uuid(), by == null ? null : nameOf(by));
+    }
+
+    private void record(Profile coop, CoopEvent.Type type, ProfileMember member, @Nullable UUID by,
+                        @Nullable String byName) {
+        try {
+            storage.addCoopEvent(coop.id(), new CoopEvent(type, member.uuid(), nameOf(member), by, byName,
+                    System.currentTimeMillis()));
+        } catch (RuntimeException e) {
+            // it already happened: the rest of it must still run
+            plugin.getLogger().warning("Could not add to the history of coop " + coop.id() + ": " + e.getMessage());
+        }
+    }
+
+    /** Who joined, left, was removed or changed rank, newest first. Throws StorageException. */
+    public List<CoopEvent> coopHistory(Profile coop, int limit) {
+        return storage.getCoopHistory(coop.id(), limit);
     }
 
     // old rosters can lack a name; what they leave behind is claimed by name, so it needs one
@@ -1976,7 +2022,11 @@ public final class ProfileManager {
     // an owner voted out for being away: the longest-serving co-owner takes over, else the longest-serving member
     private boolean handToSuccessor(Profile coop, ProfileMember owner) {
         ProfileMember next = successor(coop.members(), owner.uuid());
-        return next != null && makeOwner(coop, next, owner);
+        if (next == null || !makeOwner(coop, next, owner)) {
+            return false;
+        }
+        record(coop, CoopEvent.Type.TRANSFER, next, null);
+        return true;
     }
 
     static @Nullable ProfileMember successor(java.util.Collection<ProfileMember> members, UUID owner) {
@@ -2039,6 +2089,8 @@ public final class ProfileManager {
             return new Reason("profile.errors.storage");
         }
         active.putMember(new ProfileMember(target.uuid(), target.name(), to, target.joinedAt()));
+        record(active, to == IslandRole.CO_OWNER ? CoopEvent.Type.PROMOTE : CoopEvent.Type.DEMOTE, target,
+                active.member(actor.getUniqueId()));
         return null;
     }
 
@@ -2054,7 +2106,54 @@ public final class ProfileManager {
         if (active.roleOf(actor.getUniqueId()) != IslandRole.OWNER || !active.owner().equals(actor.getUniqueId())) {
             return new Reason("coop.errors.transfer-not-owner");
         }
-        return transferOwnership(active, targetName);
+        return transferOwnership(active, targetName, CoopEvent.Type.TRANSFER);
+    }
+
+    /**
+     * A co-owner becomes the owner of a coop whose owner has been away for {@code coop.kick.inactive-days}; the old
+     * owner steps down to co-owner and loses nothing. Not with {@code coop.kick.mode: vote}, where the members decide.
+     * Returns why not, or null on success.
+     */
+    public @Nullable Reason takeOver(Player actor) {
+        Profile active = getActiveProfile(actor);
+        if (active == null || active.gamemode() != Gamemode.COOP) {
+            return new Reason("coop.errors.not-on-coop");
+        }
+        CoopRules rules = coopRules();
+        if (!rules.takeOver()) {
+            return new Reason(rules.vote() ? "coop.errors.takeover-vote" : "coop.errors.takeover-off");
+        }
+        try {
+            Profile fresh = storage.findProfile(active.id());   // a rank or owner may have changed on another server
+            if (fresh == null) {
+                return new Reason("coop.errors.not-on-coop");
+            }
+            active.copyFrom(fresh);
+            IslandRole role = active.roleOf(actor.getUniqueId());
+            if (role != IslandRole.CO_OWNER) {
+                return new Reason(role == IslandRole.OWNER ? "coop.errors.transfer-self"
+                        : "coop.errors.takeover-not-co-owner");
+            }
+            ProfileMember owner = active.member(active.owner());
+            long now = System.currentTimeMillis();
+            if (owner == null || !rules.inactive(lastSeen(owner, now), now)) {
+                return new Reason("coop.errors.takeover-owner-active", "days", String.valueOf(rules.inactiveDays()));
+            }
+            Reason refused = transferOwnership(active, active.member(actor.getUniqueId()), CoopEvent.Type.TAKEOVER);
+            if (refused != null) {
+                return refused;
+            }
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            plugin.getLogger().severe("Could not check a coop takeover: " + e.getMessage());
+            return new Reason("profile.errors.storage");
+        }
+        for (ProfileMember member : active.members()) {
+            Player online = Bukkit.getPlayer(member.uuid());
+            if (online != null && !online.equals(actor)) {
+                plugin.messages().send(online, "coop.taken-over", "player", actor.getName());
+            }
+        }
+        return null;
     }
 
     /** A player's active profile and its island as the store has them now. */
@@ -2075,25 +2174,27 @@ public final class ProfileManager {
                 : new StaffView(profile, storage.getIslandByProfile(active));
     }
 
-    /** As {@link #transferOwnership(Profile, String)}, for staff, from a roster just read. Main thread. */
+    /** As {@link #transferOwnership(Player, String)}, for staff, from a roster just read. Main thread. */
     public @Nullable Reason transferAsStaff(Profile fresh, String targetName) {
         Profile cached = cachedProfile(fresh.id());
         if (cached != null) {
             cached.copyFrom(fresh);
         }
-        return transferOwnership(cached != null ? cached : fresh, targetName);
+        return transferOwnership(cached != null ? cached : fresh, targetName, CoopEvent.Type.STAFF_TRANSFER);
     }
 
     /** As {@link #transferOwnership(Player, String)}, for whoever owns the coop now, online or not. */
-    private @Nullable Reason transferOwnership(Profile active, String targetName) {
+    private @Nullable Reason transferOwnership(Profile active, String targetName, CoopEvent.Type type) {
         if (active.gamemode() != Gamemode.COOP) {
             return new Reason("coop.errors.not-on-coop");
         }
-        UUID owner = active.owner();
         ProfileMember target = memberByName(active, targetName);
-        if (target == null) {
-            return new Reason("coop.errors.no-member", "player", targetName);
-        }
+        return target == null ? new Reason("coop.errors.no-member", "player", targetName)
+                : transferOwnership(active, target, type);
+    }
+
+    private @Nullable Reason transferOwnership(Profile active, ProfileMember target, CoopEvent.Type type) {
+        UUID owner = active.owner();
         if (target.uuid().equals(owner)) {
             return new Reason("coop.errors.transfer-self");
         }
@@ -2104,8 +2205,13 @@ public final class ProfileManager {
         }
         ProfileMember self = active.member(owner);
         String name = Bukkit.getOfflinePlayer(owner).getName();
-        return makeOwner(active, target, new ProfileMember(owner, name != null || self == null ? name : self.name(),
-                IslandRole.OWNER, self != null ? self.joinedAt() : Instant.now().toEpochMilli())) ? null : new Reason("profile.errors.storage");
+        ProfileMember previous = new ProfileMember(owner, name != null || self == null ? name : self.name(),
+                IslandRole.OWNER, self != null ? self.joinedAt() : Instant.now().toEpochMilli());
+        if (!makeOwner(active, target, previous)) {
+            return new Reason("profile.errors.storage");
+        }
+        record(active, type, target, type == CoopEvent.Type.STAFF_TRANSFER ? null : previous);
+        return null;
     }
 
     private ProfileMember memberByName(Profile profile, String name) {
