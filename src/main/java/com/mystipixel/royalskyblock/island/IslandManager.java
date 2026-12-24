@@ -1,6 +1,8 @@
 package com.mystipixel.royalskyblock.island;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.api.IslandCreateEvent;
+import com.mystipixel.royalskyblock.api.IslandLoadEvent;
 import com.mystipixel.royalskyblock.api.IslandCatchupEvent;
 import com.mystipixel.royalskyblock.api.IslandDeleteEvent;
 import com.mystipixel.royalskyblock.api.IslandPreDeleteEvent;
@@ -14,6 +16,7 @@ import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -198,6 +201,20 @@ public final class IslandManager {
             return NOT_ISLAND.equals(byPrefix) ? islandIdByStoredName(world.getName()) : byPrefix;
         });
         return islandId == null || NOT_ISLAND.equals(islandId) ? null : getIsland(islandId);
+    }
+
+    /** As {@link #getIslandByWorld}, but only from the cache, where the island of every loaded world is once it is ready. */
+    public @Nullable Island cachedIslandByWorld(World world) {
+        String name = world.getName();
+        if (name.length() < 36) {
+            return null;
+        }
+        try {
+            Island island = byId.get(UUID.fromString(name.substring(name.length() - 36)));
+            return island != null && name.equals(island.worldName()) ? island : null;
+        } catch (IllegalArgumentException notAnIslandWorld) {
+            return null;
+        }
     }
 
     // An island world always ends in its island's id. NOT_ISLAND unless that island's stored world name is this
@@ -401,7 +418,15 @@ public final class IslandManager {
                         return island;
                     }).exceptionallyCompose(error -> worlds.deleteIsland(worldName)
                             .handle((ignored, cleanupError) -> null)
-                            .thenCompose(ignored -> CompletableFuture.<Island>failedFuture(error)));
+                            .thenCompose(ignored -> CompletableFuture.<Island>failedFuture(error)))
+                            .thenCompose(created -> onMain(() -> {
+                        World world = Bukkit.getWorld(worldName);
+                        if (world != null) {
+                            Bukkit.getPluginManager().callEvent(new IslandCreateEvent(islandId, profileId, world));
+                            Bukkit.getPluginManager().callEvent(new IslandLoadEvent(islandId, profileId, world));
+                        }
+                        return created;
+                    }));
                 })
                 .whenComplete((island, error) -> endClaim(islandId, worldName, error));
     }
@@ -446,6 +471,7 @@ public final class IslandManager {
                     plugin.worldRules().applyGameRules(world);
                     fireCatchup(island, world, claim.unloadedAt());
                     plugin.upgrades().onIslandLoaded(island);
+                    Bukkit.getPluginManager().callEvent(new IslandLoadEvent(id, island.profileId(), world));
                     return world;
                 })))
                 .whenComplete((world, error) -> endClaim(id, island.worldName(), error));

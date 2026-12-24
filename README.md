@@ -237,6 +237,13 @@ world right now: true outside island worlds, on the island of their active profi
 build, and for `royalskyblock.bypass`. A coop member who is on another of their profiles is a visitor on
 the coop island (`island.protection.members-need-active-profile`). Use it instead of reading the roster.
 
+`canBuild(UUID player, Location at)` is the protection's own answer for one place, border and trusted
+players included; call it on the main thread.
+
+`islandIn(String worldName)` and `islandOf(UUID player)` return an `IslandInfo` (id,
+profile, world, radius, level, upgrade tiers) or null, and `membersOf(UUID profileId)` the roster with
+each role. These three never wait for the database: something not read yet is null or empty the first time.
+
 `profilesOf(UUID player)` lists every profile a player owns or belongs to (id, name, game mode, owner,
 creation time, whether it is active), oldest first, read on the storage thread.
 
@@ -286,6 +293,13 @@ Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main threa
 - `CoopPayoutEvent` (`getPlayer()`, `getFromProfile()`, `getToProfile()`): a removed member's savings
   and items were delivered to their active profile. Move per-member data kept for the coop here. It can
   fire again after a crash, so the move should be safe to repeat.
+- `CoopMemberJoinEvent` (`getProfileId()`, `getMember()`, `getInviter()`): a player accepted an invite.
+- `IslandCreateEvent` and `IslandLoadEvent` (`getIslandId()`, `getProfileId()`, `getWorld()`): a new island
+  was built, or an island's world is loaded here and ready. A new island fires both.
+- `IslandLevelChangeEvent` (`getIslandId()`, `getProfileId()`, `getOldLevel()`, `getNewLevel()`): a scan
+  gave the island another level.
+- `IslandUpgradeEvent` (`getIslandId()`, `getProfileId()`, `getUpgrade()`, `getOldTier()`, `getNewTier()`):
+  the island reached a higher upgrade tier.
 - `IslandPreDeleteEvent` (cancellable; `getIslandId()`, `getProfileId()`, `getWorldName()`,
   `getCause()`, `getActor()`, `setDenyMessage(String)`): an island is about to be deleted and its
   world still exists. Cancel while a write for it is in flight; don't clean up yet, the delete can fail.

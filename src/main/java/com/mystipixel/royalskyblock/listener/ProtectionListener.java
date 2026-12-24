@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandSetting;
 import com.mystipixel.royalskyblock.profile.Profile;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
@@ -95,8 +96,16 @@ public final class ProtectionListener implements Listener {
         this.plugin = plugin;
     }
 
-    // True for non-island worlds, bypass holders, and members who can build.
     private boolean canBuild(Player player, World world) {
+        return canBuild(plugin, player, world);
+    }
+
+    private boolean canBuildAt(Player player, Block block) {
+        return canBuildAt(plugin, player, block.getLocation());
+    }
+
+    /** True for non-island worlds, bypass holders, members who can build, and trusted players. */
+    public static boolean canBuild(RoyalSkyblockPlugin plugin, Player player, World world) {
         if (player.hasPermission("royalskyblock.bypass")) {
             return true;
         }
@@ -113,16 +122,18 @@ public final class ProtectionListener implements Listener {
                 || plugin.profiles().trustedBuilder(player, island);
     }
 
-    // Members may only edit inside the island's radius: the visible border is client-side and can be
-    // bypassed. Same square as the level scan.
-    private boolean canBuildAt(Player player, Block block) {
-        if (!canBuild(player, block.getWorld())) {
+    /**
+     * As {@link #canBuild}, and inside the island's radius: the visible border is client-side and can be
+     * bypassed. Same square as the level scan.
+     */
+    public static boolean canBuildAt(RoyalSkyblockPlugin plugin, Player player, Location at) {
+        if (!canBuild(plugin, player, at.getWorld())) {
             return false;
         }
         if (player.hasPermission("royalskyblock.bypass")) {
             return true;
         }
-        Island island = plugin.islands().getIslandByWorld(block.getWorld());
+        Island island = plugin.islands().getIslandByWorld(at.getWorld());
         if (island == null) {
             return true;
         }
@@ -130,7 +141,7 @@ public final class ProtectionListener implements Listener {
         int cx = paste != null ? paste.getInt("x", 0) : 0;
         int cz = paste != null ? paste.getInt("z", 0) : 0;
         int r = Math.max(1, island.radius());
-        return Math.abs(block.getX() - cx) <= r && Math.abs(block.getZ() - cz) <= r;
+        return Math.abs(at.getBlockX() - cx) <= r && Math.abs(at.getBlockZ() - cz) <= r;
     }
 
     private boolean mayUse(World world) {
