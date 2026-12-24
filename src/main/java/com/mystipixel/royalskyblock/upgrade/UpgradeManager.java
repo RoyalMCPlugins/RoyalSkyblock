@@ -80,11 +80,19 @@ public final class UpgradeManager {
     private static final int IDLE_PASS_EVERY = 5;
     // database steps of the longest purchase (reserve, finish, reread the timers), with one to spare
     private static final int MAX_STEPS = 4;
+    // how EconGuard groups what was paid for
+    private static final String BUY = "upgrade";
+    private static final String SKIP = "upgrade-skip";
 
     public UpgradeManager(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
         this.answers = new ReloadSafeTasks(plugin);
         reload();
+    }
+
+    // for the ledger, which staff read: the track's id, not its coloured menu name
+    private static String tierName(UpgradeDef def, int tier) {
+        return def.key() + " tier " + tier;
     }
 
     private static String pkey(UUID islandId, String upgradeKey) {
@@ -243,8 +251,9 @@ public final class UpgradeManager {
     // main thread, with the tier reserved: charge, then start the timer or finish an instant tier
     private CompletableFuture<PurchaseResult> chargeReserved(Player player, Island island, UpgradeDef def,
                                                              UpgradeTier next, Cost price, PendingUpgrade reservation) {
+        String item = tierName(def, reservation.targetTier());
         if (!player.isOnline() || !plugin.currency().canAfford(player, price)
-                || !plugin.currency().charge(player, price)) {
+                || !plugin.currency().charge(player, price, BUY, item)) {
             plugin.writeAsync(() -> plugin.storage().deletePending(island.id(), def.key()));
             return done(PurchaseResult.CANT_AFFORD);
         }
@@ -268,7 +277,7 @@ public final class UpgradeManager {
                         return PurchaseResult.IN_PROGRESS;
                     }
                     if (!completed) {
-                        plugin.currency().refund(player, price);
+                        plugin.currency().refund(player, price, BUY, item);
                         return PurchaseResult.FAILED;
                     }
                     applyTier(island, def, reservation.targetTier());
@@ -295,21 +304,22 @@ public final class UpgradeManager {
             }
             // nothing left to skip: it only waits for its island to load somewhere
             Cost skipCost = elapsed ? new Cost(target.skipCost().currency(), 0) : target.skipCost();
+            String item = tierName(def, pu.targetTier());
             if (!player.isOnline() || !plugin.currency().canAfford(player, skipCost)
-                    || !plugin.currency().charge(player, skipCost)) {
+                    || !plugin.currency().charge(player, skipCost, SKIP, item)) {
                 return done(PurchaseResult.CANT_AFFORD);
             }
             Integer radius = radiusFor(def, pu.targetTier());
             return onDb("finish upgrade", () -> plugin.storage().completePending(pu, radius)).handle((completed, error) -> {
                 if (error != null) {
-                    plugin.currency().refund(player, skipCost);
+                    plugin.currency().refund(player, skipCost, SKIP, item);
                     plugin.getLogger().warning("Could not skip upgrade " + def.key() + " on island " + islandId
                             + " (the cost was refunded): " + error.getMessage());
                     return PurchaseResult.FAILED;
                 }
                 if (!completed) {
                     // the timer ran out and the hosting server finished it meanwhile
-                    plugin.currency().refund(player, skipCost);
+                    plugin.currency().refund(player, skipCost, SKIP, item);
                     refreshPending(islandId);
                     return PurchaseResult.NOT_IN_PROGRESS;
                 }

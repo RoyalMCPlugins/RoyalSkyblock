@@ -19,7 +19,7 @@ islands without a bloated single world.
 | **EcoItems** | Optional. Makes skills/jobs/coins *per-profile* (swapped on profile switch) and enables EcoItems in upgrade/bank item costs. |
 | **PlaceholderAPI** | Optional. Used by command-based currencies (e.g. gems) and placeholders. |
 | **WorldEdit / FastAsyncWorldEdit** | Optional. Enables `.schem` starter islands; without it, a built-in generator makes the starter island (grass platform + a cozy oak hut, pond, crop farm, and tree). |
-| **EconGuard** | Optional. If installed, bank deposits, withdrawals, coop bank activity and interest are reported to its shared audit ledger. See [EconGuard integration](#econguard-integration). |
+| **EconGuard** | Optional. If installed, bank deposits, withdrawals, coop bank activity, interest and coins spent on island upgrades are reported to its shared audit ledger. See [EconGuard integration](#econguard-integration). |
 
 ### Tested eco versions
 
@@ -194,7 +194,11 @@ How each movement counts in EconGuard's detection:
 - Interest on a personal account is incoming with no counterparty. Coop interest is not reported when
   it is claimed, because no member has it yet; it counts when someone withdraws it.
 
-A failed report never fails the bank action.
+Coins spent on island upgrades are reported too (`skyblock` source): `upgrade` for a tier, `upgrade-skip` for
+skipping its wait, and `upgrade-refund` or `upgrade-skip-refund` when the plugin gives the cost back. Only
+the server's Vault money counts; upgrades paid in gems or another command currency are not reported.
+
+A failed report never fails the bank action or the purchase.
 
 ## Graceful degradation
 

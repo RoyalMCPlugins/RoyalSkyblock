@@ -4,11 +4,15 @@ import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
+import java.util.logging.Logger;
 
 /**
  * Resolves the config-driven {@code currencies:} section and handles affordability checks and charging.
@@ -27,19 +31,32 @@ public final class CurrencyService {
                                String takeCommand, String giveCommand) {
     }
 
-    private final RoyalSkyblockPlugin plugin;
+    private final Supplier<FileConfiguration> config;
+    private final Logger logger;
     private final Map<String, CurrencyDef> currencies = new HashMap<>();
     private final VaultHook vault;
+    // null without EconGuard
+    private @Nullable CoinReport report;
 
     public CurrencyService(RoyalSkyblockPlugin plugin) {
-        this.plugin = plugin;
-        this.vault = plugin.vault();
+        this(plugin::conf, plugin.vault(), plugin.getLogger());
+    }
+
+    CurrencyService(Supplier<FileConfiguration> config, VaultHook vault, Logger logger) {
+        this.config = config;
+        this.vault = vault;
+        this.logger = logger;
         reload();
+    }
+
+    /** Where the coins of {@link #charge(Player, Cost, String, String)} are reported; null reports nothing. */
+    public void setReport(@Nullable CoinReport report) {
+        this.report = report;
     }
 
     public void reload() {
         currencies.clear();
-        ConfigurationSection section = plugin.conf().getConfigurationSection("currencies");
+        ConfigurationSection section = config.get().getConfigurationSection("currencies");
         if (section == null) {
             return;
         }
@@ -64,7 +81,7 @@ public final class CurrencyService {
         }
         CurrencyDef def = currencies.get(cost.currency().toLowerCase(Locale.ROOT));
         if (def == null) {
-            plugin.getLogger().warning("Unknown currency '" + cost.currency() + "': treating as unaffordable.");
+            logger.warning("Unknown currency '" + cost.currency() + "': treating as unaffordable.");
             return false;
         }
         if (def.kind() == Kind.VAULT) {
@@ -75,7 +92,7 @@ public final class CurrencyService {
             return true; // no check configured, trust the charge command
         }
         if (!Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            plugin.getLogger().warning("Currency '" + cost.currency() + "' needs PlaceholderAPI for its balance check.");
+            logger.warning("Currency '" + cost.currency() + "' needs PlaceholderAPI for its balance check.");
             return false;
         }
         return parseAmount(me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, placeholder)) >= cost.amount();
@@ -100,20 +117,66 @@ public final class CurrencyService {
         return true;
     }
 
+    /**
+     * As {@link #charge(Player, Cost)}, and reports the coins taken.
+     *
+     * @param action what was bought, as the ledger groups it, e.g. {@code upgrade}
+     * @param item   which one, for staff
+     */
+    public boolean charge(Player player, Cost cost, String action, String item) {
+        if (!charge(player, cost)) {
+            return false;
+        }
+        report(player, cost, action, false, item);
+        return true;
+    }
+
     /** Refund the player (used if a purchase can't complete). Best-effort. */
     public void refund(Player player, Cost cost) {
+        giveBack(player, cost);
+    }
+
+    /** Undoes {@link #charge(Player, Cost, String, String)}; reported as {@code <action>-refund}. */
+    public void refund(Player player, Cost cost, String action, String item) {
+        if (giveBack(player, cost)) {
+            report(player, cost, action + "-refund", true, item);
+        }
+    }
+
+    // the ledger is about coins: free purchases and other currencies are left out
+    private void report(Player player, Cost cost, String action, boolean incoming, String item) {
+        if (report != null && !cost.isFree() && isVault(cost.currency())) {
+            report.record(player.getUniqueId(), player.getName(), action, cost.amount(), balanceAfter(player),
+                    incoming, item);
+        }
+    }
+
+    // NaN when unknown. The coins have moved by now, so an economy that fails here must not stop the purchase.
+    private double balanceAfter(Player player) {
+        try {
+            return vault.isReady() ? vault.balance(player) : Double.NaN;
+        } catch (RuntimeException | LinkageError unreadable) {
+            return Double.NaN;
+        }
+    }
+
+    // false when the economy refused, or there was nothing to give
+    private boolean giveBack(Player player, Cost cost) {
         if (cost.isFree()) {
-            return;
+            return false;
         }
         CurrencyDef def = currencies.get(cost.currency().toLowerCase(Locale.ROOT));
         if (def == null) {
-            return;
+            return false;
         }
         if (def.kind() == Kind.VAULT) {
-            vault.deposit(player, cost.amount());
-        } else if (def.giveCommand() != null && !def.giveCommand().isBlank()) {
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), fill(def.giveCommand(), player, cost.amount()));
+            return vault.deposit(player, cost.amount());
         }
+        if (def.giveCommand() == null || def.giveCommand().isBlank()) {
+            return false;
+        }
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(), fill(def.giveCommand(), player, cost.amount()));
+        return true;
     }
 
     public boolean isDefined(String currency) {
