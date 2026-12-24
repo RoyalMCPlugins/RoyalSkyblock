@@ -8,7 +8,8 @@ import java.util.Map;
  * The per-profile player state swapped on profile switch: serialized inventory and ender chest (Paper's
  * item byte format) plus vanilla stats. Eco progression is handled by
  * {@link com.mystipixel.royalskyblock.hooks.EcoProfileBridge}. Byte fields are {@code null} for a new
- * profile, so the player starts fresh. {@code notes} are other plugins' values, see {@link ProfileNotes}.
+ * profile, so the player starts fresh. {@code notes} are other plugins' values, see
+ * {@link ProfileNotes}; null when saving leaves the stored ones as they are.
  */
 public record ProfileData(@Nullable byte[] inventory,
                           @Nullable byte[] enderChest,
@@ -17,10 +18,10 @@ public record ProfileData(@Nullable byte[] inventory,
                           double health,
                           int food,
                           float saturation,
-                          Map<String, String> notes) {
+                          @Nullable Map<String, String> notes) {
 
     public ProfileData {
-        notes = Map.copyOf(notes);
+        notes = notes == null ? null : Map.copyOf(notes);
     }
 
     public ProfileData(@Nullable byte[] inventory, @Nullable byte[] enderChest, int expLevel, float expProgress,

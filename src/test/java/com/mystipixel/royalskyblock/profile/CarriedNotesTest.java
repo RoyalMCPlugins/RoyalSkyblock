@@ -45,9 +45,8 @@ class CarriedNotesTest {
     void nothingIsKeptWithoutALoadedProfile() {
         assertFalse(notes.set(player, first, "test:a", "1"));
         assertNull(notes.get(player, first, "test:a"));
-        // a new profile seeded with what the player carries
-        assertEquals(Map.of(), notes.toSave(player, first));
-        assertTrue(notes.set(player, first, "test:a", "1"));
+        assertNull(notes.toSave(player, first), "the stored notes must stay as they are");
+        notes.loaded(player, first, Map.of("test:a", "1"));
         notes.forget(player);
         assertNull(notes.get(player, first, "test:a"));
     }
@@ -60,6 +59,11 @@ class CarriedNotesTest {
         assertFalse(notes.set(player, first, "test:a", "x".repeat(ProfileNotes.MAX_VALUE + 1)));
         Map<String, String> kept = Map.of("test:a", "one two=3", "test:b", "ü");
         assertEquals(kept, ProfileNotes.decode(ProfileNotes.encode(kept)));
-        assertNull(ProfileNotes.encode(Map.of()));
+        assertEquals(Map.of(), ProfileNotes.decode(ProfileNotes.encode(Map.of())));
+        String long1 = "x".repeat(ProfileNotes.MAX_VALUE);
+        for (int i = 0; i < 7; i++) {
+            assertTrue(notes.set(player, first, "test:" + i, long1));
+        }
+        assertFalse(notes.set(player, first, "test:7", long1), "would not fit the column");
     }
 }

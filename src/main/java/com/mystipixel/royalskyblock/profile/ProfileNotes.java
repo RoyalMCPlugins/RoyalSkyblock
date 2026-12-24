@@ -13,6 +13,8 @@ import java.util.regex.Pattern;
 public final class ProfileNotes {
 
     public static final int MAX_VALUE = 8192;
+    /** For all notes of a profile: a MySQL TEXT column ends at 65,535 bytes, and the save would fail with it. */
+    public static final int MAX_BYTES = 60_000;
     private static final Pattern KEY = Pattern.compile("[a-z0-9_.:-]{1,64}");
 
     private ProfileNotes() {
@@ -24,9 +26,9 @@ public final class ProfileNotes {
                 && (value == null || value.length() <= MAX_VALUE && value.chars().noneMatch(Character::isISOControl));
     }
 
-    /** Null when there are none. */
-    public static @Nullable String encode(Map<String, String> notes) {
-        if (notes.isEmpty()) {
+    /** Null for null, which leaves what is stored as it is. */
+    public static @Nullable String encode(@Nullable Map<String, String> notes) {
+        if (notes == null) {
             return null;
         }
         StringBuilder out = new StringBuilder();

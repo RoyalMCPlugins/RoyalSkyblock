@@ -645,6 +645,9 @@ class SqlStorageSharedTest {
                 java.util.Map.of("test:one", "x y", "test:two", "2"))));
         assertEquals(java.util.Map.of("test:one", "x y", "test:two", "2"), b.getProfileData(profile, player).notes());
 
+        assertTrue(b.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f, null)));
+        assertEquals(2, a.getProfileData(profile, player).notes().size(), "null leaves them as they are");
+
         assertTrue(b.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f)));
         assertEquals(java.util.Map.of(), a.getProfileData(profile, player).notes());
     }

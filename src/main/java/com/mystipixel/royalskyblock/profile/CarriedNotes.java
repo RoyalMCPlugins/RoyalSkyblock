@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.profile;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -45,17 +46,19 @@ final class CarriedNotes {
         } else {
             notes.put(key, value);
         }
+        if (ProfileNotes.encode(notes).getBytes(StandardCharsets.UTF_8).length > ProfileNotes.MAX_BYTES) {
+            return false;
+        }
         byPlayer.put(player, new Carried(profileId, Map.copyOf(notes)));
         return true;
     }
 
-    /** What to store with a save. A profile seeded with what the player carries was never loaded: it starts empty. */
-    Map<String, String> toSave(UUID player, UUID profileId) {
+    /**
+     * What to store with a save. Null if this profile was not loaded here, for a player who was online before the
+     * plugin was enabled: the stored notes are not known, so they must stay.
+     */
+    @Nullable Map<String, String> toSave(UUID player, UUID profileId) {
         Carried now = byPlayer.get(player);
-        if (now == null || !now.profileId().equals(profileId)) {
-            now = new Carried(profileId, Map.of());
-            byPlayer.put(player, now);
-        }
-        return now.notes();
+        return now == null || !now.profileId().equals(profileId) ? null : now.notes();
     }
 }

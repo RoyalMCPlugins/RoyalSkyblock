@@ -782,6 +782,7 @@ public final class ProfileManager {
             storage.setActiveProfile(uuid, active);
             activeProfile.put(uuid, active);
             // seed the new profile with the player's current state rather than wiping it
+            state.notes().loaded(uuid, active, Map.of());
             state.save(player, active);
             return;
         }
@@ -813,6 +814,7 @@ public final class ProfileManager {
             Profile created = createDefaultProfile(player);
             storage.setActiveProfile(uuid, created.id());
             activeProfile.put(uuid, created.id());
+            state.notes().loaded(uuid, created.id(), Map.of());
             state.save(player, created.id());     // seed the new profile with what they're carrying
             return;
         }
