@@ -7,7 +7,9 @@ import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalcommon.storage.DbExecutor;
+import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -340,6 +342,74 @@ public final class BankService {
         }
         audit.paidOut(purse.getUniqueId(), purse.getName(), amount);
         return amount;
+    }
+
+    /**
+     * Move the purse a player had on a profile they are no longer on to {@code to}. Only an economy with a
+     * purse per profile has one; with any other the player still has all their money. Returns the amount
+     * moved, or -1 if it couldn't be moved (it is still where it was).
+     */
+    public double payOutPurse(Player to, UUID shadow) {
+        if (vault == null || !vault.isReady() || !vault.perProfile()) {
+            return 0;
+        }
+        double[] moved = {-1};
+        plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
+        return moved[0];
+    }
+
+    private double movePurse(Player to, OfflinePlayer from) {
+        double amount = takePurse(from);
+        if (amount <= 0) {
+            return amount;
+        }
+        if (!vault.deposit(to, amount)) {
+            if (!vault.deposit(from, amount)) {
+                plugin.getLogger().severe("The purse of " + money(amount) + " from a former coop profile was refused by "
+                        + to.getName() + "'s purse (" + to.getUniqueId() + ") and could not be put back: credit it by hand.");
+            }
+            return -1;
+        }
+        audit.paidOut(to.getUniqueId(), to.getName(), amount);
+        return amount;
+    }
+
+    // Empties a purse and returns what was in it, or -1 if the economy refused. Whole cents only: a balance
+    // kept with more digits than a double holds reads slightly high, and asking for that much is refused.
+    private double takePurse(OfflinePlayer purse) {
+        double balance = vault.balance(purse);
+        if (!Double.isFinite(balance) || balance <= 0) {
+            return 0;
+        }
+        double amount = BigDecimal.valueOf(balance).setScale(2, RoundingMode.DOWN).doubleValue();
+        if (amount <= 0) {
+            return 0;
+        }
+        if (vault.withdraw(purse, amount)) {
+            return amount;
+        }
+        double less = Math.nextDown(amount);
+        if (vault.withdraw(purse, less)) {
+            return less;
+        }
+        plugin.getLogger().warning("The economy refused to empty the purse of former coop profile " + purse.getUniqueId()
+                + " (" + money(amount) + "); it stays there and is tried again.");
+        return -1;
+    }
+
+    /** Delete the savings and the purse a former coop member left behind and nobody claimed. */
+    public void discard(String id, UUID shadow) {
+        if (account(id).balance() > 0) {
+            String note = note("forfeit-expired");
+            BankOutcome outcome = transactNow(id, locked -> locked.balance() <= 0 ? BankOutcome.refuse(locked, null)
+                    : BankOutcome.write(locked.withBalance(0.0), "FORFEIT_EXPIRED", round(locked.balance()), note));
+            if (outcome.failed()) {
+                plugin.getLogger().warning("Could not empty the bank account " + id + " a former coop member left behind.");
+            }
+        }
+        if (vault != null && vault.isReady() && vault.perProfile()) {
+            plugin.eco().transiently(shadow, () -> takePurse(Bukkit.getOfflinePlayer(shadow)));
+        }
     }
 
     public CompletableFuture<Reason> withdraw(Player purse, String id, double amount) {

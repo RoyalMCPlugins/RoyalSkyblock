@@ -162,7 +162,7 @@ messages:
   coop:
     payout-waiting-ironman: "&eYou have savings or items waiting from a coop you left. Ironman allows no outside help, so switch to another profile to collect them."
     profile-deleted: "&cThe coop &e%profile% &cwas deleted by its owner. You've been moved to your own profile."
-    payout-coins: "&aYour personal savings from &e%profile% &a(&e%amount%&a) were paid into your purse."
+    payout-coins: "&aYour savings and coins from &e%profile% &a(&e%amount%&a) were paid into your purse."
     payout-items: "&aThe &e%count% &aitem stack(s) you had on &e%profile% &awere returned to you."
     payout-partial: "&e%count% &eitem stack(s) from &6%profile% &edidn't fit. Free up space; they're delivered next time you log in."
     invite-sent: "&aInvited &e%player% &ato your coop island."
@@ -182,6 +182,24 @@ messages:
     kick-error: "&c%error%"
     you-were-kicked: "&cYou were removed from the coop profile."
     left: "&aYou left the coop profile."
+    # with coop.kick.mode: vote
+    vote-counted: "&aYou voted to remove &e%player%&a (&e%votes%&a of &e%needed%&a votes)."
+    vote-called: "&e%voter% &7voted to remove &e%player% &7from the coop (&e%votes%&7 of &e%needed%&7 votes). Vote too with &e/is kick %player%&7."
+    # with coop.leaving.settlement: forfeit
+    leave-forfeits: "&cIf you leave, the items, savings and coins you have on this profile stay with the coop. Type &e/is leave confirm &cto leave."
+    claim:
+      forfeited: "&cThe things you had on &e%profile% &cstay with the coop."
+      available: "&eWhat &6%player% &eleft behind can be claimed for %time%&e: &6/is claim %player%"
+      back: "&aEverything you left on this coop is yours again."
+      none: "&7Nobody left anything to claim on this profile."
+      list-header: "&7Left behind by former members:"
+      list-entry: "&8» &e%player% &7- %time% &7left, take it with &e/is claim %player%"
+      coins: "&aYou claimed &e%amount% &afrom &e%player%&a."
+      items: "&aYou claimed &e%count% &aitem stack(s) from &e%player%&a."
+      partial: "&e%count% &eitem stack(s) from &6%player% &edidn't fit."
+      rest-waiting: "&eSome of what &6%player% &eleft is still waiting for you: make room in your inventory or purse, then use &6/is claim %player% &eagain within %time%&e."
+      done: "&aYou have claimed everything &e%player% &aleft behind."
+      error: "&c%error%"
     leave-error: "&c%error%"
     promoted: "&aPromoted &e%player% &ato co-owner."
     demoted: "&e%player% &7is now a regular member."
@@ -195,7 +213,7 @@ messages:
     invite-deny-hover: "&cClick to decline"
     # %profile% in the payout messages when the coop no longer exists
     former-coop: "a former coop"
-    # Why a coop action was refused, shown as %error% in invite-error, kick-error, leave-error and
+    # Why a coop action was refused, shown as %error% in invite-error, kick-error, leave-error, claim.error and
     # role-error.
     errors:
       not-online: "That player isn't online."
@@ -209,6 +227,13 @@ messages:
       kick-not-owner: "Only the profile owner can kick members."
       no-member: "No member named %player%."
       kick-owner: "You can't kick the owner."
+      kick-owner-active: "The owner can only be voted out after %days% days offline."
+      kick-two-players: "With nobody else to vote, %player% can only be removed after %days% days offline."
+      kick-two-players-never: "It takes at least two members to vote someone out."
+      vote-too-new: "You joined after %player%: you can vote on them once you have been a member for %days% days."
+      nothing-to-claim: "%player% left nothing to claim here."
+      claim-settling: "They have only just left: try again in %seconds%s."
+      claimed-by-other: "Another member is already claiming what %player% left."
       kick-co-owner: "Only the owner can remove a co-owner."
       kick-self: "You can't kick yourself: use /is leave."
       owner-cant-leave: "The owner can't leave: transfer ownership first (/is transfer) or delete the profile."
@@ -280,6 +305,7 @@ messages:
       upgrade: "Upgraded to %level%"
       interest: "Interest"
       coop-payout: "%player% left %profile%"
+      forfeit-expired: "Not claimed in time"
       purse-refused: "%note% (purse refused)"
       withdraw-reverted: "%player% withdrew (purse refused, put back)"
 

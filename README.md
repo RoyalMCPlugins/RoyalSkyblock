@@ -120,7 +120,8 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is home` (`/is go`) | Teleport to your island |
 | `/is visit [player]` | Visit an island, or open the visit browser |
 | `/is profile` | Manage profiles (Solo / Coop / Ironman) |
-| `/is invite\|accept\|deny\|kick\|leave\|members` | Coop membership |
+| `/is invite\|accept\|deny\|kick\|leave\|members` | Coop membership. With `coop.kick.mode: vote`, `/is kick <player>` is a vote |
+| `/is claim [player]` | Take what a removed member left with the coop (only with `coop.leaving.settlement: forfeit`) |
 | `/is transfer\|promote\|demote <player>` | Coop ownership / ranks |
 | `/is manage` | Island management (spawns, kick-all, coop) |
 | `/is settings` | Island privacy / visitor settings |
@@ -258,6 +259,13 @@ Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main threa
 - `ProfileCreateEvent` (`getProfileId()`, `getOwner()`, `getGamemode()`): a profile was created.
 - `CoopMemberRemoveEvent` (`getProfileId()`, `getIslandId()`, `getMember()`, `getMemberName()`,
   `getCause()`, `getActor()`, `getSettlement()`): a member left, was kicked, or the coop was deleted.
+  The settlement is `PAYOUT` (the default: they get their things on another profile, see `CoopPayoutEvent`)
+  or `FORFEIT` (`coop.leaving.settlement: forfeit`: the coop keeps them, see the next two events).
+- `CoopForfeitClaimEvent` (`getPlayer()`, `getProfileId()`, `getFormerMember()`): a remaining member
+  claimed what a removed member left behind. Move the former member's data to them. It can fire again after
+  a crash.
+- `CoopForfeitExpireEvent` (`getProfileId()`, `getFormerMember()`): nobody claimed it in time, or the coop
+  was deleted. Delete the former member's data on that profile. Neither event fires if they rejoin first.
 - `CoopPayoutEvent` (`getPlayer()`, `getFromProfile()`, `getToProfile()`): a removed member's savings
   and items were delivered to their active profile. Move per-member data kept for the coop here. It can
   fire again after a crash, so the move should be safe to repeat.

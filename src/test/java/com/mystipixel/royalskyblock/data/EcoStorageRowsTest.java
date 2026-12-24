@@ -138,4 +138,15 @@ class EcoStorageRowsTest {
         assertNotEquals(personal, coop);
         assertTrue(personal.version() == 3 && coop.version() == 3);
     }
+
+    @Test
+    void forfeitRowsSurviveTheRoundTrip() {
+        var open = new com.mystipixel.royalskyblock.profile.CoopForfeit(java.util.UUID.randomUUID(),
+                java.util.UUID.randomUUID(), "Gone_1", 5, 9, null);
+        var claimed = new com.mystipixel.royalskyblock.profile.CoopForfeit(open.profileId(), open.member(), "Gone_1",
+                5, 9, java.util.UUID.randomUUID());
+        assertEquals(open, EcoStorage.readForfeit(EcoStorage.writeForfeit(open)));
+        assertEquals(claimed, EcoStorage.readForfeit(EcoStorage.writeForfeit(claimed)));
+        assertNull(EcoStorage.readForfeit("not;a;row"));
+    }
 }

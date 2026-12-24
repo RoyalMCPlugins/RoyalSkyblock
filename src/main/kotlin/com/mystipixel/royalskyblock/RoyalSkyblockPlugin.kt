@@ -442,6 +442,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         // perks tick (no-op when perks are disabled)
         val perkPeriod = perkService!!.refreshSeconds() * 20L
         server.scheduler.runTaskTimer(this, Runnable { perkService?.tick() }, perkPeriod, perkPeriod)
+        // things removed coop members left behind that nobody claimed in time
+        server.scheduler.runTaskTimer(this, Runnable { profileManager?.forfeits()?.tick() }, 1200L, 1200L)
         // drop empty island worlds
         server.scheduler.runTaskTimer(this, Runnable { unloadService?.tick() }, 200L, 100L)
         // periodic save of online players' profile state, a few players per tick (0 = off)

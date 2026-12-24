@@ -12,14 +12,25 @@ import org.bukkit.plugin.RegisteredServiceProvider;
 public final class VaultHook {
 
     private final Economy economy;
+    private final boolean perProfile;
 
     public VaultHook() {
         RegisteredServiceProvider<Economy> rsp = Bukkit.getServicesManager().getRegistration(Economy.class);
         this.economy = rsp != null ? rsp.getProvider() : null;
+        this.perProfile = rsp != null && rsp.getPlugin().getDescription().getDepend().contains("eco");
     }
 
     public boolean isReady() {
         return economy != null;
+    }
+
+    /**
+     * Whether balances are kept in eco's player data (EcoBits), so that every profile has its own purse. Then
+     * the purse on a profile the player isn't on is the balance of that profile's shadow id
+     * ({@link EcoProfileBridge#shadowUuid}). Any other economy has one purse per player.
+     */
+    public boolean perProfile() {
+        return perProfile;
     }
 
     public double balance(OfflinePlayer player) {

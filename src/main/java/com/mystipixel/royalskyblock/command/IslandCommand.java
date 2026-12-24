@@ -10,6 +10,8 @@ import com.mystipixel.royalskyblock.island.IslandHostedElsewhereException;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.listener.CommandGateListener;
 import com.mystipixel.royalskyblock.message.Reason;
+import com.mystipixel.royalskyblock.profile.ProfileManager;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
@@ -505,7 +507,7 @@ public final class IslandCommand {
             // straight onto the coop
             Profile joined = result.profile();
             plugin.messages().send(player, "coop.accepted-switching", "profile", joined.name());
-            plugin.profiles().switchProfile(player, joined.id()).whenComplete((ok, error) -> onMain(() -> {
+            plugin.profiles().switchToJoined(player, joined.id()).whenComplete((ok, error) -> onMain(() -> {
                 if (error != null) {
                     plugin.messages().send(player, "profile.switch-failed", "error", rootMessage(error));
                 }
@@ -540,15 +542,61 @@ public final class IslandCommand {
             plugin.messages().send(player, "coop.kick-usage");
             return;
         }
-        Player target = plugin.getServer().getPlayerExact(args[1]);
-        Reason error = plugin.profiles().kick(player, args[1]);
-        if (error != null) {
-            plugin.messages().send(player, "coop.kick-error", "error", plugin.messages().raw(error));
+        kickMember(plugin, player, args[1]);
+    }
+
+    /**
+     * Kicks a coop member, or votes for it, and tells both players what happened. Shared with the member menu.
+     *
+     * @return whether the member is gone
+     */
+    public static boolean kickMember(RoyalSkyblockPlugin plugin, Player player, String name) {
+        Player target = plugin.getServer().getPlayerExact(name);
+        ProfileManager.KickResult result = plugin.profiles().kick(player, name);
+        if (result.error() != null) {
+            plugin.messages().send(player, "coop.kick-error", "error", plugin.messages().raw(result.error()));
+        } else if (!result.removed()) {
+            plugin.messages().send(player, "coop.vote-counted", "player", name,
+                    "votes", String.valueOf(result.votes()), "needed", String.valueOf(result.needed()));
+        } else {
+            plugin.messages().send(player, "coop.kicked", "player", name);
+            if (target != null) {
+                plugin.messages().send(target, "coop.you-were-kicked");
+            }
+        }
+        return result.removed();
+    }
+
+    /** {@code /is claim}: what removed members left with the coop, or claim one member's things. */
+    void handleClaim(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
             return;
         }
-        plugin.messages().send(player, "coop.kicked", "player", args[1]);
-        if (target != null) {
-            plugin.messages().send(target, "coop.you-were-kicked");
+        if (args.length >= 2) {
+            Reason error = plugin.profiles().forfeits().claim(player, args[1]);
+            if (error != null) {
+                plugin.messages().send(player, "coop.claim.error", "error", plugin.messages().raw(error));
+            }
+            return;
+        }
+        List<CoopForfeit> waiting;
+        try {
+            waiting = plugin.profiles().forfeits().claimable(player);
+        } catch (StorageException e) {
+            plugin.getLogger().warning(e.getMessage());
+            plugin.messages().send(player, "coop.claim.error", "error",
+                    plugin.messages().raw(new Reason("profile.errors.storage")));
+            return;
+        }
+        if (waiting.isEmpty()) {
+            plugin.messages().send(player, "coop.claim.none");
+            return;
+        }
+        plugin.messages().send(player, "coop.claim.list-header");
+        for (CoopForfeit forfeit : waiting) {
+            plugin.messages().sendPlain(player, "coop.claim.list-entry", "player", forfeit.name(),
+                    "time", plugin.profiles().forfeits().timeLeft(forfeit));
         }
     }
 
@@ -604,9 +652,15 @@ public final class IslandCommand {
         }
     }
 
-    void handleLeave(CommandSender sender) {
+    void handleLeave(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             plugin.messages().send(sender, "general.players-only");
+            return;
+        }
+        // leaving everything behind asks for the word, a leave that pays out never did
+        if (plugin.profiles().coopRules().forfeit() && plugin.profiles().leaveRefusal(player) == null
+                && (args.length < 2 || !args[1].equalsIgnoreCase("confirm"))) {
+            plugin.messages().send(player, "coop.leave-forfeits");
             return;
         }
         Reason error = plugin.profiles().leave(player);
