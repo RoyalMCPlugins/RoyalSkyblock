@@ -1,7 +1,9 @@
 package com.mystipixel.royalskyblock.command;
 
+import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.api.IslandPreDeleteEvent;
+import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankService;
 import com.mystipixel.royalskyblock.bank.BankTxn;
 import com.mystipixel.royalskyblock.data.StorageException;
@@ -9,6 +11,7 @@ import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
+import com.mystipixel.royalskyblock.profile.ProfileManager;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
@@ -36,7 +39,8 @@ final class IslandAdminTools {
 
     private static final int LEDGER_LINES = 10;
 
-    private record Target(OfflinePlayer player, String name, Profile profile, @Nullable Island island) {
+    private record Target(OfflinePlayer player, String name, Profile profile, @Nullable Island island,
+                          double personal, double coop) {
     }
 
     private final RoyalSkyblockPlugin plugin;
@@ -64,17 +68,30 @@ final class IslandAdminTools {
             });
             return;
         }
-        Target target;
-        try {
-            target = target(sender, args[2]);
-        } catch (StorageException e) {
-            say(sender, "admin.tools.unreadable", "error", String.valueOf(e.getMessage()));
+        OfflinePlayer player = players.apply(args[2]);
+        if (player == null || !player.hasPlayedBefore() && !player.isOnline()) {
+            say(sender, "admin.trash.unknown-player", "player", args[2]);
             return;
         }
-        if (target == null) {
-            return;
-        }
+        String name = player.getName() != null ? player.getName() : args[2];
         String[] rest = Arrays.copyOfRange(args, 3, args.length);
+        DbExecutor db = plugin.db();
+        if (db == null) {
+            return;
+        }
+        // read fresh every time: staff may be on another server than the player, and must not act on an old copy
+        db.submit("staff " + action, () -> read(player, name)).whenComplete((target, error) -> onMain.accept(() -> {
+            if (error != null) {
+                say(sender, "admin.tools.unreadable", "error", errorText.apply(error));
+            } else if (target == null) {
+                say(sender, "admin.tools.no-profile", "player", name);
+            } else {
+                run(sender, action, target, rest);
+            }
+        }));
+    }
+
+    private void run(CommandSender sender, String action, Target target, String[] rest) {
         switch (action) {
             case "info" -> info(sender, target);
             case "tp" -> teleport(sender, target);
@@ -85,20 +102,21 @@ final class IslandAdminTools {
         }
     }
 
-    private @Nullable Target target(CommandSender sender, String name) {
-        OfflinePlayer player = players.apply(name);
-        if (player == null || !player.hasPlayedBefore() && !player.isOnline()) {
-            say(sender, "admin.trash.unknown-player", "player", name);
+    // database thread
+    private @Nullable Target read(OfflinePlayer player, String name) {
+        ProfileManager.StaffView view = plugin.profiles().staffView(player.getUniqueId());
+        if (view == null) {
             return null;
         }
-        UUID active = plugin.profiles().getActiveProfileId(player.getUniqueId());
-        Profile profile = active == null ? null : plugin.profiles().getProfile(active);
-        if (profile == null) {
-            say(sender, "admin.tools.no-profile", "player", name);
-            return null;
-        }
-        String known = player.getName() != null ? player.getName() : name;
-        return new Target(player, known, profile, plugin.islands().getIslandByProfileFresh(active));
+        Profile profile = view.profile();
+        return new Target(player, name, profile, view.island(),
+                stored(BankService.personalId(profile.id(), player.getUniqueId())),
+                profile.gamemode() == Gamemode.COOP ? stored(BankService.coopId(profile.id())) : 0);
+    }
+
+    private double stored(String account) {
+        BankAccount found = plugin.storage().getBankAccount(account);
+        return found == null ? 0 : found.balance();
     }
 
     private void info(CommandSender sender, Target target) {
@@ -122,20 +140,15 @@ final class IslandAdminTools {
                         .map(tier -> tier.getKey() + " " + tier.getValue()).collect(Collectors.joining(", ")));
             }
         }
-        showBalance(sender, false, BankService.personalId(profile.id(), target.player().getUniqueId()));
+        showBalance(sender, target, false);
         if (profile.gamemode() == Gamemode.COOP) {
-            showBalance(sender, true, BankService.coopId(profile.id()));
+            showBalance(sender, target, true);
         }
     }
 
-    private void showBalance(CommandSender sender, boolean coop, String accountId) {
-        String text;
-        try {
-            text = plugin.bank().money(plugin.bank().balance(accountId));
-        } catch (StorageException e) {
-            text = "?";
-        }
-        say(sender, coop ? "admin.tools.info.bank-coop" : "admin.tools.info.bank-personal", "balance", text);
+    private void showBalance(CommandSender sender, Target target, boolean coop) {
+        say(sender, coop ? "admin.tools.info.bank-coop" : "admin.tools.info.bank-personal",
+                "balance", plugin.bank().money(coop ? target.coop() : target.personal()));
     }
 
     private void teleport(CommandSender sender, Target target) {
@@ -146,9 +159,19 @@ final class IslandAdminTools {
         if (noIsland(sender, target)) {
             return;
         }
-        plugin.islands().teleportToIsland(staff, target.island()).whenComplete((ok, error) -> onMain.accept(() ->
-                say(staff, error == null ? "admin.tools.teleported" : "admin.tools.failed",
-                        "player", target.name(), "error", error == null ? "" : errorText.apply(error))));
+        Island island = plugin.islands().getIsland(target.island().id());
+        if (island == null) {
+            say(sender, "admin.tools.no-island", "player", target.name());
+            return;
+        }
+        plugin.islands().teleportToIsland(staff, island).whenComplete((ok, error) -> onMain.accept(() -> {
+            if (error != null) {
+                say(staff, "admin.tools.tp-failed", "error", errorText.apply(error));
+            } else if (staff.getWorld().getName().equals(island.worldName())) {
+                say(staff, "admin.tools.teleported", "player", target.name());
+            }
+            // else something refused the teleport and said why
+        }));
     }
 
     private void delete(CommandSender sender, Target target, String[] rest) {
@@ -180,7 +203,7 @@ final class IslandAdminTools {
         ProfileMember before = target.profile().member(target.profile().owner());
         Reason refused;
         try {
-            refused = plugin.profiles().transferOwnership(target.profile(), rest[0]);
+            refused = plugin.profiles().transferAsStaff(target.profile(), rest[0]);
         } catch (StorageException e) {
             say(sender, "admin.tools.unreadable", "error", String.valueOf(e.getMessage()));
             return;
@@ -206,7 +229,7 @@ final class IslandAdminTools {
         String account = coop ? BankService.coopId(target.profile().id())
                 : BankService.personalId(target.profile().id(), target.player().getUniqueId());
         if (left.length == 0) {
-            ledger(sender, coop, account);
+            ledger(sender, target, coop, account);
             return;
         }
         double amount = left.length == 2 && left[0].equalsIgnoreCase("set") ? parseAmount(left[1]) : -1;
@@ -215,19 +238,21 @@ final class IslandAdminTools {
             return;
         }
         plugin.bank().setBalance(account, target.player().getUniqueId(), target.name(), amount, sender.getName())
-                .whenComplete((before, error) -> onMain.accept(() -> {
-                    if (error != null || before == null || before < 0) {
-                        say(sender, "admin.tools.failed", "error", plugin.messages().raw("admin.tools.bank-not-written"));
+                .whenComplete((change, error) -> onMain.accept(() -> {
+                    if (error != null || !change.written()) {
+                        say(sender, error == null && change.uncertain() ? "admin.tools.bank-uncertain"
+                                : "admin.tools.bank-not-written");
                         return;
                     }
-                    log(sender, "set the bank account " + account + " of " + target.name() + " from " + before + " to " + amount);
+                    log(sender, "set the bank account " + account + " of " + target.name() + " from "
+                            + change.before() + " to " + change.after());
                     say(sender, "admin.tools.bank-set", "player", target.name(),
-                            "before", plugin.bank().money(before), "after", plugin.bank().money(amount));
+                            "before", plugin.bank().money(change.before()), "after", plugin.bank().money(change.after()));
                 }));
     }
 
-    private void ledger(CommandSender sender, boolean coop, String account) {
-        showBalance(sender, coop, account);
+    private void ledger(CommandSender sender, Target target, boolean coop, String account) {
+        showBalance(sender, target, coop);
         var db = plugin.db();
         if (db == null) {
             return;

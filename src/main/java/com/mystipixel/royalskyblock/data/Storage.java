@@ -111,7 +111,7 @@ public interface Storage {
     /** Updates the player's name on every roster that still has an older one. */
     void renameMember(UUID member, String name);
 
-    /** Makes newOwner the owner and steps oldOwner down to co-owner, together. */
+    /** Makes newOwner the owner and steps oldOwner down to co-owner, together. False when oldOwner isn't the owner. */
     boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner);
 
     /** Only ever goes up. */

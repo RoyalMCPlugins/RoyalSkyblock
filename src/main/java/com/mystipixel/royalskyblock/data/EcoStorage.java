@@ -399,7 +399,7 @@ public final class EcoStorage implements Storage {
     public boolean transferOwner(UUID profileId, UUID newOwner, UUID oldOwner) {
         return updateProfile(profileId, profile -> {
             ProfileMember next = profile.member(newOwner);
-            if (next == null) {
+            if (next == null || !oldOwner.equals(profile.owner())) {
                 return false;
             }
             profile.putMember(new ProfileMember(newOwner, next.name(), IslandRole.OWNER, next.joinedAt()));

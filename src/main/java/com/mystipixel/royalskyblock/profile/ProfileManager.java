@@ -1998,8 +1998,35 @@ public final class ProfileManager {
         return transferOwnership(active, targetName);
     }
 
-    /** As {@link #transferOwnership(Player, String)}, for staff: whoever owns the coop now, online or not. */
-    public @Nullable Reason transferOwnership(Profile active, String targetName) {
+    /** A player's active profile and its island as the store has them now. */
+    public record StaffView(Profile profile, @Nullable Island island) {
+    }
+
+    /**
+     * The profile a player is on, online or not, for staff commands. Read fresh and kept out of the caches, which
+     * would go on answering for a player who then switches on another server. Null when they have none, or when
+     * the stored one is a coop they were removed from while offline (their next join moves them off it). Database
+     * thread; throws StorageException.
+     */
+    public @Nullable StaffView staffView(UUID player) {
+        UUID loaded = loadedActiveProfileId(player);
+        UUID active = loaded != null ? loaded : storedActive(player);
+        Profile profile = active == null ? null : storage.findProfile(active);
+        return profile == null || !profile.isMember(player) ? null
+                : new StaffView(profile, storage.getIslandByProfile(active));
+    }
+
+    /** As {@link #transferOwnership(Profile, String)}, for staff, from a roster just read. Main thread. */
+    public @Nullable Reason transferAsStaff(Profile fresh, String targetName) {
+        Profile cached = cachedProfile(fresh.id());
+        if (cached != null) {
+            cached.copyFrom(fresh);
+        }
+        return transferOwnership(cached != null ? cached : fresh, targetName);
+    }
+
+    /** As {@link #transferOwnership(Player, String)}, for whoever owns the coop now, online or not. */
+    private @Nullable Reason transferOwnership(Profile active, String targetName) {
         if (active.gamemode() != Gamemode.COOP) {
             return new Reason("coop.errors.not-on-coop");
         }

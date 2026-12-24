@@ -810,7 +810,8 @@ public final class IslandManager {
         })).thenCompose(ignored -> worlds.unloadIsland(worldName, true))   // final save, then a fresh archive
                 .thenCompose(ignored -> runAsyncFuture(() -> {
                     try {
-                        trash.archive(worldName, false);
+                        // what staff delete can always be restored, also with the trash switched off
+                        trash.archive(worldName, cause == IslandPreDeleteEvent.Cause.ADMIN);
                     } catch (Exception e) {
                         throw new RuntimeException("Could not archive the island before deleting it, so "
                                 + "the delete was aborted and the island is untouched: " + e.getMessage(), e);

@@ -360,6 +360,10 @@ class SqlStorageSharedTest {
         assertTrue(read.version() > before);
         // someone no longer on the roster can't be made owner, and nothing changes
         assertFalse(a.transferOwner(profile.id(), UUID.randomUUID(), heir.uuid()));
+        // owner is not the owner any more: a server with an old roster must not take it from the heir
+        assertFalse(a.transferOwner(profile.id(), owner, owner));
+        assertEquals(heir.uuid(), a.getProfile(profile.id()).owner());
+        assertEquals(IslandRole.OWNER, a.getProfile(profile.id()).roleOf(heir.uuid()));
         assertEquals(heir.uuid(), a.getProfile(profile.id()).owner());
     }
 

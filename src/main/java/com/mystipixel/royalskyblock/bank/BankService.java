@@ -485,11 +485,15 @@ public final class BankService {
         }
     }
 
+    /** What {@link #setBalance} did; {@code uncertain} when it is unknown whether it was written. */
+    public record StaffChange(boolean written, boolean uncertain, double before, double after) {
+    }
+
     /**
      * Staff: put an account at exactly {@code amount}, whatever its cap. Written to the ledger and the audit log.
-     * Completes on the main thread with the balance before, or -1 when it was not (or not certainly) written.
+     * Completes on the main thread.
      */
-    public CompletableFuture<Double> setBalance(String id, UUID holder, String holderName, double amount, String staff) {
+    public CompletableFuture<StaffChange> setBalance(String id, UUID holder, String holderName, double amount, String staff) {
         double wanted = round(amount);
         String note = note("admin-set", "player", staff);
         long now = Instant.now().getEpochSecond();
@@ -502,11 +506,16 @@ public final class BankService {
             }
             return BankOutcome.write(updated, "ADMIN_SET", round(Math.abs(wanted - before[0])), note);
         }).thenApply(outcome -> {
-            if (!outcome.written()) {
-                return -1.0;
+            if (outcome.uncertain()) {
+                plugin.getLogger().severe("Bank ADMIN_SET to " + wanted + " on account " + id + " by " + staff
+                        + ": the database failed while committing, so it is unknown whether it was saved. Check the"
+                        + " account's ledger before setting it again.");
             }
-            audit.setByStaff(holder, holderName, round(wanted - before[0]), wanted);
-            return before[0];
+            if (!outcome.written()) {
+                return new StaffChange(false, outcome.uncertain(), 0, 0);
+            }
+            audit.setByStaff(id, holder, holderName, round(wanted - before[0]), wanted);
+            return new StaffChange(true, false, before[0], wanted);
         });
     }
 
