@@ -83,7 +83,8 @@ Servers may share one MySQL or MariaDB database. Set on every server:
   server keeps its own copy of the blocks and the plugin warns at startup.
 - `storage.server-id`: a name of your choosing per server (`hub`, `islands-1`). Players see it when an
   island is open somewhere else. Left blank, an id is generated and kept in `server-id.txt`; a copied
-  server folder copies that file too, so give copies their own id.
+  server folder copies that file too, so give copies their own id. Two running servers with the same id
+  are reported in the log.
 
 How it behaves:
 

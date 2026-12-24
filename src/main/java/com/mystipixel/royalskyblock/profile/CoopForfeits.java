@@ -136,6 +136,9 @@ public final class CoopForfeits {
 
     /** Delete a forfeit now, whether or not its time is up. */
     void expire(CoopForfeit forfeit) {
+        if (plugin.bank().pursesUnreachable()) {
+            return;   // the purse couldn't be emptied; tried again in a minute
+        }
         UUID coop = forfeit.profileId();
         UUID former = forfeit.member();
         try {

@@ -415,12 +415,20 @@ public final class BankService {
      * moved, or -1 if it couldn't be moved (it is still where it was).
      */
     public double payOutPurse(Player to, UUID shadow) {
+        if (pursesUnreachable()) {
+            return -1;
+        }
         if (vault == null || !vault.isReady() || !vault.perProfile()) {
             return 0;
         }
         double[] moved = {-1};
         plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
         return moved[0];
+    }
+
+    /** Whether the purses of former coop profiles can't be read now; settle nothing that includes one until then. */
+    public boolean pursesUnreachable() {
+        return vault != null && vault.pursesUnreachable();
     }
 
     private double movePurse(Player to, OfflinePlayer from) {

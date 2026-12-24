@@ -8,6 +8,7 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
+import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
 import com.mystipixel.royalcommon.storage.PlayerHandoff;
 import com.mystipixel.royalcommon.storage.SchemaTooNewException;
 import com.mystipixel.royalcommon.storage.SchemaVersion;
@@ -59,6 +60,7 @@ public final class SqlStorage implements Storage {
     // bank movements run on the server thread, so a lock wait is tried once and then refused, not retried
     private TxRunner bankTx;
     private PlayerHandoff handoff;
+    private DuplicateServerCheck duplicates;
     private IslandHostLock hosts;
     private Duration hostTtl = IslandHostLock.DEFAULT_TTL;
 
@@ -117,6 +119,8 @@ public final class SqlStorage implements Storage {
             migrate();
             this.handoff = new PlayerHandoff(tx, "rsb", settings.serverId(), HANDOFF_STALE);
             handoff.createTable();
+            this.duplicates = new DuplicateServerCheck(tx, "rsb", settings.serverId(), logger);
+            duplicates.createTable();
             this.hosts = new IslandHostLock(tx, settings.serverId(), hostTtl);
             hosts.createTable();
             logger.info("RoyalSkyblock connected to " + type + " storage as server " + settings.serverId() + ".");
@@ -174,6 +178,11 @@ public final class SqlStorage implements Storage {
 
     public PlayerHandoff handoff() {
         return handoff;
+    }
+
+    /** Notices another running server with the same server id, such as a copied server folder. */
+    public DuplicateServerCheck duplicates() {
+        return duplicates;
     }
 
     public IslandHostLock hosts() {
