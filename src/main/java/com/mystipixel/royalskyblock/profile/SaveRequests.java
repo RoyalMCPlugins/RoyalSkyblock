@@ -13,8 +13,9 @@ final class SaveRequests {
 
     enum Decision { NOW, DEFERRED, COALESCED }
 
-    // saves a player may have in a row; one comes back per cooldown
-    static final int BURST = 5;
+    // saves a player may have in a row; one comes back per cooldown. A bazaar "sell all" is one trade, a tick
+    // or so apart, per item type, and an inventory holds up to 36 types.
+    static final int BURST = 40;
     // requests this close together are one action (a sale of several item types) and share a save
     static final long TICK_MILLIS = 50L;
 
