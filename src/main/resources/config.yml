@@ -110,6 +110,11 @@ island:
   # Either way a visitor cannot break, place, or use buckets.
   protection:
     visitor-mode: read-only
+    # A coop member has member rights (build, chests, pickup, minions) only while the coop is their
+    # ACTIVE profile. On another of their profiles, Ironman included, they are a visitor on the coop
+    # island, so items cannot move between a player's profiles through a shared island.
+    # false = the old behaviour: anyone on the roster has member rights whatever profile they are on.
+    members-need-active-profile: true
 
   # Max members on a fresh island (owner counts as one). Raised by island upgrades.
   starting-member-limit: 4

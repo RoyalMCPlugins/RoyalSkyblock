@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.libreforge
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin
 import com.mystipixel.royalskyblock.island.Island
+import com.mystipixel.royalskyblock.island.IslandRole
 import com.willfp.eco.core.config.interfaces.Config
 import com.willfp.libreforge.ConfigArgumentsBuilder
 import com.willfp.libreforge.Dispatcher
@@ -126,8 +127,8 @@ object IslandConditions {
         ): Boolean {
             val player = dispatcher.get<Player>() ?: return false
             val island = islandUnderfoot(player) ?: return false
-            val profile = RoyalSkyblockPlugin.get().profiles().getProfile(island.profileId()) ?: return false
-            return profile.isMember(player.uniqueId)
+            // on another of their profiles a member is a visitor, as for building
+            return RoyalSkyblockPlugin.get().profiles().actingRole(player.uniqueId, island) != IslandRole.VISITOR
         }
     }
 }
