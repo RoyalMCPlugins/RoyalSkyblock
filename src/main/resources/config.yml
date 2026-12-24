@@ -119,7 +119,9 @@ island:
   # Max members on a fresh island (owner counts as one). Raised by island upgrades.
   starting-member-limit: 4
 
-  # Cooldown (seconds) between an island reset and the next allowed reset.
+  # Cooldown (seconds) between an island reset and the next allowed reset, per player. Deleting an
+  # island (/is delete) and deleting a profile that has one both count, so the starter chest can't
+  # be farmed. 0 = no cooldown. Players with royalskyblock.bypass skip it.
   reset-cooldown-seconds: 300
 
   # The starter island that gets built for a new player.
@@ -211,6 +213,8 @@ island:
 profiles:
   # How many profiles a player may have.
   max-profiles: 3
+  # Seconds a player waits between two profile switches of their own. 0 = no wait.
+  switch-cooldown-seconds: 0
 
   # Seconds between saves of each online player's profile (inventory, ender chest, XP, health,
   # hunger, eco progression), so a crash only rolls players back a few minutes. Saves are spread

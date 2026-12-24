@@ -167,6 +167,23 @@ class SqlStorageSharedTest {
     }
 
     @Test
+    void theIslandResetTimeIsSharedAndKeepsTheActiveProfile() {
+        SqlStorage a = open("reset-a");
+        SqlStorage b = open("reset-b");
+        UUID player = UUID.randomUUID();
+        UUID profile = UUID.randomUUID();
+        assertEquals(0L, a.getLastIslandReset(player));
+
+        a.setActiveProfile(player, profile);
+        a.setLastIslandReset(player, 1234L);
+        assertEquals(1234L, b.getLastIslandReset(player));
+        assertEquals(profile, b.getActiveProfile(player));
+
+        b.setActiveProfile(player, UUID.randomUUID());
+        assertEquals(1234L, a.getLastIslandReset(player));
+    }
+
+    @Test
     void insertNeverOverwritesAnExistingRow() {
         SqlStorage a = open("a");
         Island island = newIsland(a);

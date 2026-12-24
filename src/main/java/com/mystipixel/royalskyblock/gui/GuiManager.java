@@ -610,7 +610,7 @@ public final class GuiManager implements Listener {
     }
 
     // unit(name, value) renders one part: instant, days, hours, minutes or seconds
-    static String formatDuration(long seconds, BiFunction<String, Long, String> unit) {
+    public static String formatDuration(long seconds, BiFunction<String, Long, String> unit) {
         if (seconds <= 0) {
             return unit.apply("instant", 0L);
         }

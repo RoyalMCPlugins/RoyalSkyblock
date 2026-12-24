@@ -120,6 +120,11 @@ public interface Storage {
 
     void setActiveProfile(UUID player, UUID profileId);
 
+    /** When the player last deleted an island, in epoch milliseconds; 0 if never or if it can't be read. */
+    long getLastIslandReset(UUID player);
+
+    void setLastIslandReset(UUID player, long atMillis);
+
     /** Null only when there is no such row. Throws {@link StorageException} when the store can't answer. */
     @Nullable ProfileData getProfileData(UUID profileId, UUID playerUuid);
 

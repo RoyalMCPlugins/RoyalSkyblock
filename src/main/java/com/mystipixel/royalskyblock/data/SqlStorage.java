@@ -44,7 +44,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 1;
+    static final int SCHEMA_VERSION = 2;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -141,6 +141,10 @@ public final class SqlStorage implements Storage {
         int before = new SchemaVersion(tx, "rsb").ensure(SCHEMA_VERSION, (c, dialect, from, to) -> {
             if (from < 1) {
                 createTables(c);
+            }
+            if (from < 2) {
+                addColumnIfMissing(c, "player_state", "last_reset",
+                        (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL DEFAULT 0");
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -1233,6 +1237,34 @@ public final class SqlStorage implements Storage {
             logger.severe("Could not load bank transactions " + accountId + ": " + e.getMessage());
         }
         return out;
+    }
+
+    @Override
+    public long getLastIslandReset(UUID player) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement st = c.prepareStatement("SELECT last_reset FROM player_state WHERE uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
+            }
+        } catch (SQLException e) {
+            logger.warning("Could not read the island reset cooldown of " + player + ": " + e.getMessage());
+            return 0L;
+        }
+    }
+
+    @Override
+    public void setLastIslandReset(UUID player, long atMillis) {
+        String sql = mysql()
+                ? "INSERT INTO player_state (uuid, last_reset) VALUES (?,?) ON DUPLICATE KEY UPDATE last_reset=VALUES(last_reset)"
+                : "INSERT INTO player_state (uuid, last_reset) VALUES (?,?) ON CONFLICT(uuid) DO UPDATE SET last_reset=excluded.last_reset";
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            st.setString(1, player.toString());
+            st.setLong(2, atMillis);
+            st.executeUpdate();
+        } catch (SQLException e) {
+            logger.warning("Could not store the island reset cooldown of " + player + ": " + e.getMessage());
+        }
     }
 
     /** Record a coop payout owed to a player who left or was kicked; see {@link Storage#addCoopPayout}. */
