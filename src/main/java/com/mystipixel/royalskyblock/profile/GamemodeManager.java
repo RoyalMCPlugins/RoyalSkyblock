@@ -6,6 +6,7 @@ import org.bukkit.command.Command;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -26,9 +27,19 @@ import java.util.Set;
  */
 public final class GamemodeManager {
 
-    /** One gamemode's rules. */
-    public record Ruleset(String displayName, String description, String icon, Set<String> blockedCommands) {
+    /**
+     * One gamemode's rules. {@code blockedFeatures} is null when the file has no {@code blocked-features}
+     * list, as files written before it existed do: features then follow {@code blockedCommands}.
+     */
+    public record Ruleset(String displayName, String description, String icon, Set<String> blockedCommands,
+                          @Nullable Set<String> blockedFeatures) {
     }
+
+    // The command words that stand for a feature in a file with no blocked-features list.
+    private static final Map<String, List<String>> FEATURE_COMMANDS = Map.of(
+            "trade", List.of("trade"),
+            "auctions", List.of("ah", "auction", "auctions", "auctionhouse", "royalauctions"),
+            "bazaar", List.of("bazaar", "baz", "bz", "royalbazaar"));
 
     private final JavaPlugin plugin;
     private final Map<Gamemode, Ruleset> byMode = new HashMap<>();
@@ -87,15 +98,23 @@ public final class GamemodeManager {
         for (String cmd : cfg.getStringList("blocked-commands")) {
             blocked.add(cmd.toLowerCase(Locale.ROOT));
         }
+        Set<String> features = null;
+        if (cfg.isList("blocked-features")) {
+            features = new HashSet<>();
+            for (String feature : cfg.getStringList("blocked-features")) {
+                features.add(feature.strip().toLowerCase(Locale.ROOT));
+            }
+        }
         return new Ruleset(
                 cfg.getString("display-name", mode.name()),
                 cfg.getString("description", ""),
                 cfg.getString("icon", "grass_block"),
-                blocked);
+                blocked,
+                features);
     }
 
     public Ruleset ruleset(Gamemode mode) {
-        return byMode.getOrDefault(mode, new Ruleset(mode.name(), "", "grass_block", Set.of()));
+        return byMode.getOrDefault(mode, new Ruleset(mode.name(), "", "grass_block", Set.of(), null));
     }
 
     public String displayName(Gamemode mode) {
@@ -126,6 +145,42 @@ public final class GamemodeManager {
         }
         for (String alias : resolved.getAliases()) {
             if (blocked.contains(alias.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code feature} (for example {@code trade}, {@code auctions}, {@code bazaar.buy}) is blocked on
+     * {@code mode}. Blocking a name blocks its dotted parts too. A file without a {@code blocked-features}
+     * list blocks a feature when it blocks one of the feature's usual command words, so the rules an admin
+     * wrote as commands keep their meaning.
+     */
+    public boolean isFeatureBlocked(Gamemode mode, String feature) {
+        return featureBlocked(ruleset(mode), feature);
+    }
+
+    static boolean featureBlocked(Ruleset rules, String rawFeature) {
+        String feature = rawFeature.strip().toLowerCase(Locale.ROOT);
+        if (feature.isEmpty()) {
+            return false;
+        }
+        Set<String> listed = rules.blockedFeatures();
+        if (listed != null) {
+            for (String name = feature; ; name = name.substring(0, name.lastIndexOf('.'))) {
+                if (listed.contains(name)) {
+                    return true;
+                }
+                if (name.indexOf('.') < 0) {
+                    return false;
+                }
+            }
+        }
+        int dot = feature.indexOf('.');
+        String root = dot < 0 ? feature : feature.substring(0, dot);
+        for (String word : FEATURE_COMMANDS.getOrDefault(root, List.of(root))) {
+            if (rules.blockedCommands().contains(word)) {
                 return true;
             }
         }

@@ -450,6 +450,8 @@ settings:
 profile:
   # Hotbar slots (1-9) owned by another plugin (e.g. RoyalJoin's menu item), left out of the
   # per-profile inventory so the item isn't duplicated or lost on a profile switch.
+  # Plugins that tag their items for RoyalSkyblock (royalskyblock:keep_across_profiles) need no
+  # entry here: a tagged item stays with the player whatever slot it is in.
   externally-managed-hotbar-slots: []
 
 # Island trash: deleted islands are archived to plugins/RoyalSkyblock/trash/ as .slime files.

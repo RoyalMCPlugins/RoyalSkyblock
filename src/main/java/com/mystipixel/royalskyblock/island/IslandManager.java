@@ -2,6 +2,9 @@ package com.mystipixel.royalskyblock.island;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.api.IslandCatchupEvent;
+import com.mystipixel.royalskyblock.api.IslandPreDeleteEvent;
+import com.mystipixel.royalskyblock.message.Reason;
+import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalcommon.storage.VersionPoller;
 import com.mystipixel.royalskyblock.data.IslandHostLock;
@@ -637,6 +640,31 @@ public final class IslandManager {
      * else: fails with {@link IslandHostedElsewhereException} while another server has it loaded. Completes on
      * the main thread. deleteIsland releases the claim when it finishes.
      */
+    /**
+     * Tells other plugins the island is about to be deleted. Null when the delete may go on, otherwise why a
+     * plugin refused it. Main thread, with this server holding the island.
+     */
+    public @Nullable Reason askDelete(Island island, IslandPreDeleteEvent.Cause cause, @Nullable UUID actor) {
+        IslandPreDeleteEvent event = new IslandPreDeleteEvent(island.id(), island.profileId(), island.worldName(),
+                cause, actor);
+        plugin.getServer().getPluginManager().callEvent(event);
+        if (!event.isCancelled()) {
+            return null;
+        }
+        String why = event.getDenyMessage();
+        return why == null || why.isBlank()
+                ? new Reason("delete.errors.plugin-busy")
+                : new Reason("delete.errors.plugin-refused", "reason", why);
+    }
+
+    /** Gives up a claim taken with {@link #claimForDelete} when the delete does not go ahead. */
+    public void releaseUnusedDeleteClaim(UUID islandId) {
+        Island island = getIsland(islandId);
+        if (island != null && !worlds.isLoaded(island.worldName())) {
+            releaseHost(islandId);
+        }
+    }
+
     public CompletableFuture<Void> claimForDelete(UUID islandId) {
         Island island = getIsland(islandId);
         if (island == null || worlds.isLoaded(island.worldName())) {
@@ -646,6 +674,16 @@ public final class IslandManager {
     }
 
     public CompletableFuture<Void> deleteIsland(UUID islandId) {
+        return deleteIsland(islandId, null, null);
+    }
+
+    /**
+     * As {@link #deleteIsland(UUID)}, first asking other plugins through {@link IslandPreDeleteEvent}; one
+     * that cancels fails the result with a {@link ReasonException} and leaves the island as it was. A null
+     * {@code cause} means the caller already asked (see {@link #askDelete}).
+     */
+    public CompletableFuture<Void> deleteIsland(UUID islandId, @Nullable IslandPreDeleteEvent.Cause cause,
+                                                @Nullable UUID actor) {
         Island island = getIsland(islandId);
         if (island == null) {
             return CompletableFuture.completedFuture(null);
@@ -656,6 +694,10 @@ public final class IslandManager {
         CompletableFuture<?> claimed = worlds.isLoaded(worldName) ? CompletableFuture.completedFuture(null)
                 : claimHost(islandId, false);
         return claimed.thenCompose(c -> onMain(() -> {
+            Reason refused = cause == null ? null : askDelete(island, cause, actor);
+            if (refused != null) {
+                throw new ReasonException(refused);
+            }
             evacuate(worldName, plugin.messages().raw("delete.evicted"));
             return (Void) null;
         })).thenCompose(ignored -> worlds.unloadIsland(worldName, true))   // final save, then a fresh archive

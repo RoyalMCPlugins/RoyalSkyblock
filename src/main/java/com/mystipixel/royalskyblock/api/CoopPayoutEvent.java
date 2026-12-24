@@ -1,0 +1,54 @@
+package com.mystipixel.royalskyblock.api;
+
+import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
+import org.bukkit.event.HandlerList;
+import org.jetbrains.annotations.NotNull;
+
+import java.util.UUID;
+
+/**
+ * Fired on the main thread when RoyalSkyblock delivers what a removed coop member is owed, right after
+ * its own items and coins were handed over. Plugins that keep data per (profile, player) move the
+ * player's data from {@link #getFromProfile()} to {@link #getToProfile()} here.
+ *
+ * <p>A payout waits while the player is on an Ironman profile, so this can fire long after
+ * {@link CoopMemberRemoveEvent}, and the coop profile may be deleted by then. Not cancellable.
+ */
+public final class CoopPayoutEvent extends Event {
+
+    private static final HandlerList HANDLERS = new HandlerList();
+
+    private final Player player;
+    private final UUID fromProfile;
+    private final UUID toProfile;
+
+    public CoopPayoutEvent(Player player, UUID fromProfile, UUID toProfile) {
+        this.player = player;
+        this.fromProfile = fromProfile;
+        this.toProfile = toProfile;
+    }
+
+    public Player getPlayer() {
+        return player;
+    }
+
+    /** The coop profile the player was removed from. */
+    public UUID getFromProfile() {
+        return fromProfile;
+    }
+
+    /** The player's active profile, which received the payout. Never an Ironman profile. */
+    public UUID getToProfile() {
+        return toProfile;
+    }
+
+    @Override
+    public @NotNull HandlerList getHandlers() {
+        return HANDLERS;
+    }
+
+    public static HandlerList getHandlerList() {
+        return HANDLERS;
+    }
+}

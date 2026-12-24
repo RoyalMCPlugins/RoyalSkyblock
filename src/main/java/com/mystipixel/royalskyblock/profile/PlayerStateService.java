@@ -12,6 +12,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Swaps a player's live state per profile: inventory, ender chest, XP and vitals (in
@@ -43,25 +44,34 @@ public final class PlayerStateService {
     }
 
     /** Capture the player's current state into {@code profileId}'s saved data + eco shadow. */
-    public void save(Player player, UUID profileId) {
+    public boolean save(Player player, UUID profileId) {
         ProfileData data = capture(player, profileId);
-        if (data != null) {
-            rows.saveNow(profileId, player.getUniqueId(), data);
-            plugin.eco().save(player.getUniqueId(), profileId);
-            // the native bank is keyed by (profile, player), so it is already per-profile
+        if (data == null) {
+            return false;
         }
+        boolean written = rows.saveNow(profileId, player.getUniqueId(), data);
+        plugin.eco().save(player.getUniqueId(), profileId);
+        // the native bank is keyed by (profile, player), so it is already per-profile
+        return written;
     }
 
     /**
      * Like {@link #save}, but the row is written on the storage thread, after anything already queued there; until
      * it lands, {@link #savedData} returns it. For quits and profile switches. Main thread.
      */
-    public void saveQueued(Player player, UUID profileId) {
+    public CompletableFuture<Boolean> saveQueued(Player player, UUID profileId) {
+        return queue(player, profileId);
+    }
+
+    // Captures now and queues the row write. The result is false when there was nothing that may be saved.
+    private CompletableFuture<Boolean> queue(Player player, UUID profileId) {
         ProfileData data = capture(player, profileId);
-        if (data != null) {
-            rows.saveLater(profileId, player.getUniqueId(), data);
-            plugin.eco().save(player.getUniqueId(), profileId);
+        if (data == null) {
+            return CompletableFuture.completedFuture(false);
         }
+        CompletableFuture<Boolean> written = rows.saveLaterTracked(profileId, player.getUniqueId(), data);
+        plugin.eco().save(player.getUniqueId(), profileId);
+        return written;
     }
 
     /** The player's saved row of a profile, including a queued save not yet written. Any thread. */
@@ -74,15 +84,11 @@ public final class PlayerStateService {
      * Like {@link #save}, but only the capture runs here; the row is written on the storage thread, and
      * skipped if a later save of the same row happened first. Main thread.
      */
-    public void saveInBackground(Player player, UUID profileId) {
+    public CompletableFuture<Boolean> saveInBackground(Player player, UUID profileId) {
         if (profileId == null || loadFailed.contains(player.getUniqueId())) {
-            return;   // already reported at load; save() reports it again on quit
+            return CompletableFuture.completedFuture(false);   // already reported at load; save() reports it on quit
         }
-        ProfileData data = capture(player, profileId);
-        if (data != null) {
-            rows.saveLater(profileId, player.getUniqueId(), data);
-            plugin.eco().save(player.getUniqueId(), profileId);
-        }
+        return queue(player, profileId);
     }
 
     // The row to write, or null when none may be written (nothing to save, load failed, or an item would
@@ -101,6 +107,11 @@ public final class PlayerStateService {
         for (int slot : externallyManagedSlots()) {
             if (slot < contents.length) {
                 contents[slot] = null;
+            }
+        }
+        for (int slot = 0; slot < contents.length; slot++) {
+            if (keptAcrossProfiles(contents[slot])) {
+                contents[slot] = null;   // belongs to the player, not the profile
             }
         }
         byte[] inventory = serialize(contents);
@@ -165,7 +176,26 @@ public final class PlayerStateService {
                 restored[slot] = player.getInventory().getItem(slot);
             }
         }
+        // Tagged items stay with the player: back into the slot they were in, or the nearest free one if the
+        // profile has something there.
+        List<ItemStack> displaced = new java.util.ArrayList<>();
+        ItemStack[] carried = player.getInventory().getContents();
+        for (int slot = 0; slot < carried.length && slot < restored.length; slot++) {
+            if (!keptAcrossProfiles(carried[slot])) {
+                continue;
+            }
+            if (restored[slot] == null || restored[slot].isEmpty()) {
+                restored[slot] = carried[slot];
+            } else {
+                displaced.add(carried[slot]);
+            }
+        }
         player.getInventory().setContents(restored);
+        for (ItemStack item : displaced) {
+            for (ItemStack left : player.getInventory().addItem(item).values()) {
+                player.getWorld().dropItem(player.getLocation(), left);
+            }
+        }
         if (chest == null) {
             player.getEnderChest().clear();
         } else {
@@ -180,6 +210,22 @@ public final class PlayerStateService {
 
         plugin.eco().load(player.getUniqueId(), profileId);
         player.updateInventory();
+    }
+
+    /**
+     * Items carrying this key (BYTE 1) are another plugin's own, such as a menu item pinned to the hotbar:
+     * they are left out of every saved profile and stay in the inventory through a switch.
+     */
+    public static final org.bukkit.NamespacedKey KEEP_ACROSS_PROFILES =
+            new org.bukkit.NamespacedKey("royalskyblock", "keep_across_profiles");
+
+    static boolean keptAcrossProfiles(@Nullable ItemStack item) {
+        if (item == null || item.isEmpty() || !item.hasItemMeta()) {
+            return false;
+        }
+        Byte flag = item.getItemMeta().getPersistentDataContainer()
+                .get(KEEP_ACROSS_PROFILES, org.bukkit.persistence.PersistentDataType.BYTE);
+        return flag != null && flag == 1;
     }
 
     // Hotbar slots (1-9) owned by another plugin (e.g. RoyalJoin), left out of the profile snapshot so

@@ -6,7 +6,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -25,6 +27,22 @@ final class ProfileRowWriter {
         final AtomicLong latest = new AtomicLong();
         // the newest queued data not yet written, so a read before the write lands still gets it
         volatile @Nullable Pending pending;
+        // callers waiting to hear that a write covering their ticket landed
+        final ConcurrentLinkedQueue<Waiter> waiters = new ConcurrentLinkedQueue<>();
+
+        // A write for `ticket` finished: it covers every earlier capture of the row too.
+        void settle(long ticket, boolean written) {
+            waiters.removeIf(waiter -> {
+                if (waiter.ticket() > ticket) {
+                    return false;
+                }
+                waiter.written().complete(written);
+                return true;
+            });
+        }
+    }
+
+    private record Waiter(long ticket, CompletableFuture<Boolean> written) {
     }
 
     private record Pending(long ticket, ProfileData data) {
@@ -45,7 +63,13 @@ final class ProfileRowWriter {
         long ticket = tickets.incrementAndGet();
         Slot slot = take(new Key(profileId, player), ticket, null);
         synchronized (slot) {
-            return storage.saveProfileData(profileId, player, data);
+            boolean written = false;
+            try {
+                written = storage.saveProfileData(profileId, player, data);
+            } finally {
+                slot.settle(ticket, written);
+            }
+            return written;
         }
     }
 
@@ -53,16 +77,50 @@ final class ProfileRowWriter {
         long ticket = tickets.incrementAndGet();
         Slot slot = take(new Key(profileId, player), ticket, null);
         synchronized (slot) {
-            storage.deleteProfileData(profileId, player);
+            try {
+                storage.deleteProfileData(profileId, player);
+            } finally {
+                slot.settle(ticket, false);   // what they captured is not in the store
+            }
         }
     }
 
     // data must already be captured (serialized) by the caller; only the storage write is deferred
     void saveLater(UUID profileId, UUID player, ProfileData data) {
+        saveLater(profileId, player, data, null);
+    }
+
+    /**
+     * As {@link #saveLater(UUID, UUID, ProfileData)}. The result completes, on whichever thread wrote, once
+     * this data or a later capture of the same row is in the store: true if that write succeeded. Never
+     * completes exceptionally.
+     */
+    CompletableFuture<Boolean> saveLaterTracked(UUID profileId, UUID player, ProfileData data) {
+        CompletableFuture<Boolean> written = new CompletableFuture<>();
+        saveLater(profileId, player, data, written);
+        return written;
+    }
+
+    private void saveLater(UUID profileId, UUID player, ProfileData data, @Nullable CompletableFuture<Boolean> written) {
         Key key = new Key(profileId, player);
         long ticket = tickets.incrementAndGet();
-        take(key, ticket, data);
-        background.execute(() -> writeIfCurrent(key, ticket, data));
+        slots.compute(key, (k, existing) -> {
+            Slot slot = existing != null ? existing : new Slot();
+            slot.latest.set(ticket);
+            slot.pending = new Pending(ticket, data);
+            if (written != null) {
+                slot.waiters.add(new Waiter(ticket, written));
+            }
+            return slot;
+        });
+        try {
+            background.execute(() -> writeIfCurrent(key, ticket, data));
+        } catch (RuntimeException rejected) {
+            if (written != null) {
+                written.complete(false);
+            }
+            throw rejected;
+        }
     }
 
     /** The newest data queued for the row and not yet written, or null. Safe from any thread. */
@@ -89,7 +147,16 @@ final class ProfileRowWriter {
             return;
         }
         synchronized (slot) {
-            if (slot.latest.get() == ticket && storage.saveProfileData(key.profileId(), key.player(), data)) {
+            if (slot.latest.get() != ticket) {
+                return;   // superseded: the later write answers anyone waiting on this one
+            }
+            boolean written = false;
+            try {
+                written = storage.saveProfileData(key.profileId(), key.player(), data);
+            } finally {
+                slot.settle(ticket, written);
+            }
+            if (written) {
                 // under the map's lock, like take(), so a save queued meanwhile is not cleared
                 slots.computeIfPresent(key, (k, current) -> {
                     Pending pending = current.pending;
@@ -104,7 +171,13 @@ final class ProfileRowWriter {
 
     // Drop a player's tickets once their final save is written (on quit). Queued older writes are then skipped.
     void forget(UUID player) {
-        slots.keySet().removeIf(key -> key.player().equals(player));
+        slots.entrySet().removeIf(entry -> {
+            if (!entry.getKey().player().equals(player)) {
+                return false;
+            }
+            entry.getValue().settle(Long.MAX_VALUE, false);   // its queued write will be skipped
+            return true;
+        });
     }
 
     // Like forget, after a final save that was queued: runs on the storage thread behind it, and keeps any row a
@@ -114,7 +187,13 @@ final class ProfileRowWriter {
         background.execute(() -> {
             for (Key key : List.copyOf(slots.keySet())) {
                 if (key.player().equals(player)) {
-                    slots.computeIfPresent(key, (k, slot) -> slot.latest.get() <= upTo ? null : slot);
+                    slots.computeIfPresent(key, (k, slot) -> {
+                        if (slot.latest.get() > upTo) {
+                            return slot;
+                        }
+                        slot.settle(Long.MAX_VALUE, false);
+                        return null;
+                    });
                 }
             }
         });

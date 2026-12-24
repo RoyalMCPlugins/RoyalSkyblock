@@ -108,6 +108,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     private var profileManager: ProfileManager? = null
     private var stateService: PlayerStateService? = null
     private var gamemodeManager: GamemodeManager? = null
+    private val featureGate = com.mystipixel.royalskyblock.profile.FeatureGate(this)
     private var currencyService: CurrencyService? = null
     private var upgradeManager: UpgradeManager? = null
     private var levelService: LevelService? = null
@@ -840,6 +841,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun perks(): PerkService = perkService!!
 
     fun gamemodes(): GamemodeManager = gamemodeManager!!
+
+    /** Gamemode feature rules applied to other plugins' events. */
+    fun featureGate(): com.mystipixel.royalskyblock.profile.FeatureGate = featureGate
 
     fun currency(): CurrencyService = currencyService!!
 
