@@ -743,6 +743,7 @@ public final class IslandCommand {
      */
     public static boolean kickMember(RoyalSkyblockPlugin plugin, Player player, String name) {
         Player target = plugin.getServer().getPlayerExact(name);
+        UUID coop = plugin.profiles().getActiveProfileId(player.getUniqueId());
         ProfileManager.KickResult result = plugin.profiles().kick(player, name);
         if (result.error() != null) {
             plugin.messages().send(player, "coop.kick-error", "error", plugin.messages().raw(result.error()));
@@ -751,8 +752,8 @@ public final class IslandCommand {
                     "votes", String.valueOf(result.votes()), "needed", String.valueOf(result.needed()));
         } else {
             plugin.messages().send(player, "coop.kicked", "player", name);
-            if (target != null) {
-                plugin.messages().send(target, "coop.you-were-kicked");
+            if (target != null && coop != null) {
+                plugin.profiles().tellRemoved(target, coop);
             }
         }
         return result.removed();

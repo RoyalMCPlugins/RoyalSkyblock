@@ -258,6 +258,18 @@ public final class ProfileManager {
         }
     }
 
+    // coops players here have been told they were removed from; a dead one stays on it until they respawn
+    private final Map<UUID, UUID> toldRemoved = new java.util.HashMap<>();
+    private final Map<UUID, Long> toldWaiting = new java.util.HashMap<>();
+    private static final long WAITING_MESSAGE_MILLIS = 10_000;
+
+    /** Tells a player they were removed from a coop, once per removal. Main thread. */
+    public void tellRemoved(Player player, UUID coop) {
+        if (!coop.equals(toldRemoved.put(player.getUniqueId(), coop))) {
+            plugin.messages().send(player, "coop.you-were-kicked");
+        }
+    }
+
     private void moveOffRemoved(Profile coop) {
         for (Player online : List.copyOf(Bukkit.getOnlinePlayers())) {
             UUID uuid = online.getUniqueId();
@@ -272,7 +284,7 @@ public final class ProfileManager {
             } catch (com.mystipixel.royalskyblock.data.StorageException e) {
                 continue;
             }
-            plugin.messages().send(online, "coop.you-were-kicked");
+            tellRemoved(online, coop.id());
             forgetProfiles(uuid);
             moveOffProfileIfActive(uuid, coop.id());
             deliverCoopPayouts(online);
@@ -853,6 +865,8 @@ public final class ProfileManager {
             state.rows().forgetQueued(player.getUniqueId());
         }
         saveRequests.forget(player.getUniqueId());
+        toldRemoved.remove(player.getUniqueId());
+        toldWaiting.remove(player.getUniqueId());
         activeProfile.remove(player.getUniqueId());
         offlineActive.remove(player.getUniqueId());
         profileLists.remove(player.getUniqueId());
@@ -1642,6 +1656,7 @@ public final class ProfileManager {
             }
         }
         storage.removeCoopPayout(target.getUniqueId(), profile.id());
+        toldRemoved.remove(target.getUniqueId());
         if (island != null && island.removeGuest(target.getUniqueId())) {
             // or an old trust would give a former member their rights back after they leave
             plugin.islands().writeIsland(island,
@@ -1788,18 +1803,21 @@ public final class ProfileManager {
                 // counted below
             }
         }
+        long since = now - rules.voteMillis();
+        boolean voted = storage.getKickVotes(active.id(), target.uuid(), since).contains(actor.getUniqueId());
         if (!storage.addKickVote(active.id(), target.uuid(), actor.getUniqueId(), now)) {
             return KickResult.refused(new Reason("profile.errors.storage"));
         }
         int needed = rules.votesNeeded(voters.size());
-        int votes = (int) storage.getKickVotes(active.id(), target.uuid(), now - rules.voteMillis()).stream()
+        int votes = (int) storage.getKickVotes(active.id(), target.uuid(), since).stream()
                 .filter(voters::contains).count();
         if (votes >= needed) {
             return KickResult.of(remove(active, target, CoopMemberRemoveEvent.Cause.VOTE_KICK, null, rules));
         }
         for (ProfileMember member : active.members()) {
             Player online = Bukkit.getPlayer(member.uuid());
-            if (online != null && !online.equals(actor) && voters.contains(member.uuid())) {
+            // voting again renews the vote, but the others have already been told
+            if (!voted && online != null && !online.equals(actor) && voters.contains(member.uuid())) {
                 plugin.messages().send(online, "coop.vote-called", "voter", actor.getName(), "player", target.name(),
                         "votes", String.valueOf(votes), "needed", String.valueOf(needed));
             }
@@ -2212,7 +2230,12 @@ public final class ProfileManager {
         if (here != null && here.gamemode() == Gamemode.IRONMAN) {
             // coop coins and items would be outside help, which Ironman forbids; they stay owed until the player
             // is on another profile
-            plugin.messages().send(player, "coop.payout-waiting-ironman");
+            // asked before and after the switch off the coop
+            long now = System.currentTimeMillis();
+            Long told = toldWaiting.put(uuid, now);
+            if (told == null || now - told > WAITING_MESSAGE_MILLIS) {
+                plugin.messages().send(player, "coop.payout-waiting-ironman");
+            }
             return;
         }
         for (UUID from : owed) {
