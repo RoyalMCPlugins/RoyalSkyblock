@@ -1886,8 +1886,11 @@ public final class ProfileManager {
         if (Bukkit.getPlayer(member.uuid()) != null) {
             return now;
         }
-        return CoopRules.lastSeen(member.joinedAt(), storage.lastSeen(member.uuid()),
-                Bukkit.getOfflinePlayer(member.uuid()).getLastSeen(), now);
+        long stored = storage.lastSeen(member.uuid());
+        // with nothing in a shared database, this server can't tell whether they play on another one
+        boolean blind = stored <= 0 && storage instanceof SqlStorage sql && sql.shared();
+        return CoopRules.lastSeen(member.joinedAt(), stored,
+                blind ? 0 : Bukkit.getOfflinePlayer(member.uuid()).getLastSeen(), now);
     }
 
     /** Leave the player's active Coop profile (non-owner only). Returns why not, or null on success. */
@@ -1962,8 +1965,13 @@ public final class ProfileManager {
 
     private void record(Profile coop, CoopEvent.Type type, ProfileMember member, @Nullable UUID by,
                         @Nullable String byName) {
-        storage.addCoopEvent(coop.id(), new CoopEvent(type, member.uuid(), nameOf(member), by, byName,
-                System.currentTimeMillis()));
+        try {
+            storage.addCoopEvent(coop.id(), new CoopEvent(type, member.uuid(), nameOf(member), by, byName,
+                    System.currentTimeMillis()));
+        } catch (RuntimeException e) {
+            // it already happened: the rest of it must still run
+            plugin.getLogger().warning("Could not add to the history of coop " + coop.id() + ": " + e.getMessage());
+        }
     }
 
     /** Who joined, left, was removed or changed rank, newest first. Throws StorageException. */

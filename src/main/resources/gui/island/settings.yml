@@ -78,7 +78,7 @@ settings:
   visitor-animals:
     icon: wheat
     name: "&dVisitor Animals"
-    description: "Let visitors milk, shear and feed your animals."
+    description: "Let visitors milk, shear and feed your farm animals."
   mob-spawns:
     icon: zombie_head
     name: "&cMob Spawns"

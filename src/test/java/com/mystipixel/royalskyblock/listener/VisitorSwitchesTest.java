@@ -42,7 +42,10 @@ class VisitorSwitchesTest {
         assertFalse(ProtectionListener.usesAnimal(EntityType.PIG, Material.SHEARS, false));
         assertFalse(ProtectionListener.usesAnimal(EntityType.COW, Material.NAME_TAG, false));
         assertFalse(ProtectionListener.usesAnimal(EntityType.COW, Material.LEAD, false));
-        assertFalse(ProtectionListener.usesAnimal(EntityType.HORSE, Material.AIR, false));
+        assertFalse(ProtectionListener.usesAnimal(EntityType.HORSE, Material.GOLDEN_CARROT, true));
+        assertFalse(ProtectionListener.usesAnimal(EntityType.CAT, Material.COD, true));
+        assertFalse(ProtectionListener.usesAnimal(EntityType.FOX, Material.SWEET_BERRIES, true));
+        assertFalse(ProtectionListener.usesAnimal(EntityType.HAPPY_GHAST, Material.SNOWBALL, true));
         assertFalse(ProtectionListener.usesAnimal(EntityType.SHEEP, Material.RED_DYE, false));
     }
 }

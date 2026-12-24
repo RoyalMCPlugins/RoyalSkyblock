@@ -18,7 +18,6 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
-import org.bukkit.entity.Tameable;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -43,6 +42,7 @@ import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerUnleashEntityEvent;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.projectiles.ProjectileSource;
@@ -350,20 +350,28 @@ public final class ProtectionListener implements Listener {
     }
 
     private static boolean usesAnimal(Animals animal, ItemStack held) {
-        // a click on a leashed animal lets it go, and feeding a wild cat or horse tames it for the visitor
-        return !animal.isLeashed() && usesAnimal(animal.getType(), held.getType(),
-                animal.isBreedItem(held) && !(animal instanceof Tameable pet && !pet.isTamed()));
+        // a click on a leashed animal lets it go
+        return !animal.isLeashed() && usesAnimal(animal.getType(), held.getType(), animal.isBreedItem(held));
     }
 
-    // milking, shearing and feeding. Anything else stays refused: a bucket scoops up an axolotl, shears turn a
-    // mooshroom into a cow or take a saddle off, and a name tag, saddle, lead or chest changes the animal for good
+    // Milking, shearing and feeding farm animals. Anything else stays refused: food tames a wild cat or horse for the
+    // visitor, wins over a fox or ocelot, or lets them fly off on a happy ghast; shears turn a mooshroom into a cow.
     static boolean usesAnimal(EntityType animal, Material held, boolean food) {
-        return food || switch (animal) {
-            case COW, GOAT -> held == Material.BUCKET;
-            case MOOSHROOM -> held == Material.BUCKET || held == Material.BOWL;
-            case SHEEP -> held == Material.SHEARS;
+        return switch (animal) {
+            case COW, GOAT -> food || held == Material.BUCKET;
+            case MOOSHROOM -> food || held == Material.BUCKET || held == Material.BOWL;
+            case SHEEP -> food || held == Material.SHEARS;
+            case PIG, CHICKEN, RABBIT, BEE, TURTLE -> food;
             default -> false;
         };
+    }
+
+    // shears let go of everything leashed to the animal they are used on
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onUnleash(PlayerUnleashEntityEvent event) {
+        if (!canBuild(event.getPlayer(), event.getEntity().getWorld())) {
+            event.setCancelled(true);
+        }
     }
 
     // armour stand manipulation has its own event
