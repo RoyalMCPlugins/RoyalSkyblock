@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,6 +66,8 @@ public final class BankService {
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
     // accounts whose last read failed, and when to try again: placeholders ask many times a second
     private final Map<String, Long> unreadable = new ConcurrentHashMap<>();
+    // accounts a display asked for that are being read
+    private final Set<String> peeking = ConcurrentHashMap.newKeySet();
     private final BankAuditReporter audit;
     private VaultHook vault;
     // movements whose transaction ran, waiting for the main thread to finish them (Vault, audit, reply)
@@ -131,6 +134,23 @@ public final class BankService {
             cache.values().removeIf(entry -> now >= entry.expiresAt());
         }
         return result;
+    }
+
+    /**
+     * The account as last known here, for displays: never waits for the database. An expired copy is refreshed
+     * on the database thread for the next call; null until the first read has come back.
+     */
+    public @Nullable BankAccount peekAccount(String id) {
+        Cached hit = cache.get(id);
+        long now = System.currentTimeMillis();
+        Long retryAt = unreadable.get(id);
+        DbExecutor db = plugin.db();
+        if ((hit == null || now >= hit.expiresAt()) && (retryAt == null || now >= retryAt) && db != null
+                && peeking.add(id)) {
+            // in the queue behind earlier movements and ahead of later ones, so it can't undo what they cached
+            db.submit("read bank " + id, () -> account(id)).whenComplete((account, error) -> peeking.remove(id));
+        }
+        return hit != null ? hit.account() : null;
     }
 
     /** Whether the account can be read right now. Check it before anything that shows or moves its money. */
@@ -576,8 +596,12 @@ public final class BankService {
     }
 
     public long interestSecondsRemaining(String id) {
+        return interestSecondsRemaining(account(id));
+    }
+
+    public long interestSecondsRemaining(BankAccount account) {
         long cooldown = levels.config().getLong("settings.interest-cooldown-hours", 24) * 3600L;
-        long lastInterest = account(id).lastInterest();
+        long lastInterest = account.lastInterest();
         if (lastInterest <= 0) {
             // Clock not started: an account funded before first deposits started it. Let it claim once,
             // which then starts its clock.
