@@ -227,6 +227,12 @@ messages:
       rest-waiting: "&eSome of what &6%player% &eleft is still waiting for you: make room in your inventory or purse, then use &6/is claim %player% &eagain within %time%&e."
       done: "&aYou have claimed everything &e%player% &aleft behind."
       error: "&c%error%"
+    # /is chat. In format, %profile% is the coop's name and %message% what the player typed.
+    chat:
+      format: "&b[Coop] &f%player%&7: &f%message%"
+      usage: "&cUsage: &e/is chat <message>"
+      not-on-coop: "&cSwitch to a coop profile to use coop chat."
+      nobody: "&7No other member of this coop is online here."
     leave-error: "&c%error%"
     promoted: "&aPromoted &e%player% &ato co-owner."
     demoted: "&e%player% &7is now a regular member."
@@ -371,7 +377,7 @@ messages:
     level: "&8» &e/is level &8· &etop &7- island level and leaderboard"
     upgrade: "&8» &e/is upgrade &7- expand your island (size, guests, coop slots)"
     profile: "&8» &e/is profile &7- manage profiles (Solo / Coop / Ironman)"
-    coop: "&8» &e/is invite &8· &emembers &8· &etransfer &7- coop members and ownership"
+    coop: "&8» &e/is invite &8· &emembers &8· &echat &8· &etransfer &7- coop members, chat and ownership"
     manage: "&8» &e/is manage &8· &esettings &7- island controls and privacy"
     guests: "&8» &e/is expel &8· &eban &8· &etrust &8· &eguests &7- who may visit and build"
     delete: "&8» &e/is delete confirm &7- delete your island"

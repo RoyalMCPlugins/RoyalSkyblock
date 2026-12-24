@@ -122,6 +122,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is visit [player]` | Visit an island, or open the visit browser |
 | `/is profile` | Manage profiles (Solo / Coop / Ironman) |
 | `/is invite\|accept\|deny\|kick\|leave\|members` | Coop membership. With `coop.kick.mode: vote`, `/is kick <player>` is a vote |
+| `/is chat <message>` | Message the coop members online on this server |
 | `/is claim [player]` | Take what a removed member left with the coop (only with `coop.leaving.settlement: forfeit`) |
 | `/is transfer\|promote\|demote <player>` | Coop ownership / ranks |
 | `/is manage` | Island management (spawns, kick-all, coop) |

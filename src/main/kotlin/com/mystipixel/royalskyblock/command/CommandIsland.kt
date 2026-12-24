@@ -41,6 +41,7 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("leave", complete = { _, args ->
             if (plugin.profiles().coopRules().forfeit()) firstArg(args, listOf("confirm")) else emptyList()
         }) { s, a -> handlers.handleLeave(s, a) }
+        leaf("chat") { s, a -> handlers.handleChat(s, a) }
         leaf("members") { s, _ -> handlers.handleMembers(s) }
         leaf("manage") { s, _ -> handlers.handleManage(s) }
         leaf("bank") { s, _ -> handlers.handleBank(s) }
