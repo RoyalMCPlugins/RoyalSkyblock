@@ -10,12 +10,13 @@ import java.util.UUID;
 
 /**
  * Fired on the main thread before an island and its world are deleted, once the delete is confirmed and
- * this server holds the island, with the world still present (loaded or not). Plugins clean up what they
- * keep per island here; one with a write in flight for the island cancels, which stops the delete.
+ * this server holds the island, with the world still present (loaded or not). A plugin with a write in
+ * flight for the island cancels, which stops the delete. The delete can still fail after this event, so
+ * per-island data is removed in {@link IslandDeleteEvent}.
  *
- * <p>A profile delete fires this first when the profile has an island, then {@link ProfileDeleteEvent}
- * once everything is gone. {@code /is delete} fires only this: the profile stays, and its next island has
- * a new id.
+ * <p>A profile delete fires this when the profile has an island, then {@link IslandDeleteEvent}, then
+ * {@link ProfileDeleteEvent}. {@code /is delete} fires the first two: the profile stays, and its next
+ * island has a new id.
  */
 public final class IslandPreDeleteEvent extends Event implements Cancellable {
 

@@ -103,9 +103,10 @@ public final class RoyalSkyblockApi {
 
     /**
      * Whether the player's active profile blocks {@code feature} (see {@link #gate}): true for
-     * {@code trade} on an Ironman profile with the shipped rules. False when RoyalSkyblock is not enabled,
-     * the player is offline or still loading, or they hold {@code royalskyblock.gamemode.bypass}. Sends no
-     * message; meant for greying out a button. Never blocks.
+     * {@code trade} on an Ironman profile with the shipped rules. Also true while the player's profile is
+     * still loading, when the answer isn't known yet: check again on {@link ProfileSwitchEvent}. False when
+     * RoyalSkyblock is not enabled, the player is offline, or they hold
+     * {@code royalskyblock.gamemode.bypass}. Sends no message. Never blocks.
      */
     public static boolean featureBlocked(UUID player, String feature) {
         RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();

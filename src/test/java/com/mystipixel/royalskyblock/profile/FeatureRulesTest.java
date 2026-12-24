@@ -72,4 +72,11 @@ class FeatureRulesTest {
             assertTrue(GamemodeManager.featureBlocked(rules, feature), feature);
         }
     }
+
+    @Test
+    void aSingleNameWithoutAListStillBlocks() throws Exception {
+        GamemodeManager.Ruleset rules = rules("blocked-features: trade\nblocked-commands: []\n");
+        assertTrue(GamemodeManager.featureBlocked(rules, "trade"));
+        assertFalse(GamemodeManager.featureBlocked(rules, "bazaar"));
+    }
 }

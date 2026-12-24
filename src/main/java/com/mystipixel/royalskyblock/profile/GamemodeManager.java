@@ -14,12 +14,12 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Loads the {@code gamemodes/<key>.yml} rulesets, one per {@link Gamemode}: display name, description,
@@ -42,7 +42,7 @@ public final class GamemodeManager {
             "bazaar", List.of("bazaar", "baz", "bz", "royalbazaar"));
 
     private final JavaPlugin plugin;
-    private final Map<Gamemode, Ruleset> byMode = new HashMap<>();
+    private final Map<Gamemode, Ruleset> byMode = new ConcurrentHashMap<>();   // API callers read it off-thread
 
     public GamemodeManager(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -99,9 +99,11 @@ public final class GamemodeManager {
             blocked.add(cmd.toLowerCase(Locale.ROOT));
         }
         Set<String> features = null;
-        if (cfg.isList("blocked-features")) {
+        if (cfg.isSet("blocked-features")) {
             features = new HashSet<>();
-            for (String feature : cfg.getStringList("blocked-features")) {
+            List<String> listed = cfg.isList("blocked-features") ? cfg.getStringList("blocked-features")
+                    : List.of(cfg.getString("blocked-features", ""));   // one name without the list dash
+            for (String feature : listed) {
                 features.add(feature.strip().toLowerCase(Locale.ROOT));
             }
         }

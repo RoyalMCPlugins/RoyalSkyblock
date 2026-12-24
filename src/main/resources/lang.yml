@@ -124,6 +124,7 @@ messages:
     unknown-gamemode: "&cUnknown gamemode. Choose: &esolo&c, &ecoop&c, or &eironman&c."
     blocked-command: "&cThat command is disabled on your &e%gamemode% &cprofile."
     blocked-feature: "&cThat is disabled on your &e%gamemode% &cprofile."
+    feature-loading: "&cA profile is still loading: try again in a moment."
     blocked-feature-other: "&e%player% &cis on an &e%gamemode% &cprofile and can't take part."
     # %has_island% in line
     island-yes: "&ayes"

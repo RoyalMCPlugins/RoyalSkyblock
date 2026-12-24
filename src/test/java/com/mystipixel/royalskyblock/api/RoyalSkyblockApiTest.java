@@ -42,7 +42,7 @@ class RoyalSkyblockApiTest {
 
         UUID profile = UUID.randomUUID();
         UUID owner = UUID.randomUUID();
-        ProfileDeleteEvent deleted = new ProfileDeleteEvent(profile, owner);
+        ProfileDeleteEvent deleted = new ProfileDeleteEvent(profile, owner, java.util.Set.of());
         assertEquals(profile, deleted.getProfileId());
         assertEquals(owner, deleted.getOwner());
 

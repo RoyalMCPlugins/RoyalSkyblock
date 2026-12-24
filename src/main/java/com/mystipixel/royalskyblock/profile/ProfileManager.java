@@ -614,10 +614,13 @@ public final class ProfileManager {
     public void handleJoin(Player player) {
         refused.remove(player.getUniqueId());   // a quit that never arrived must not block this session's saves
         try {
-            join(player);
+            boolean mayBeOwed = join(player);
             UUID loaded = activeProfile.get(player.getUniqueId());
             if (loaded != null) {
                 Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, null, loaded));
+            }
+            if (mayBeOwed) {
+                deliverCoopPayouts(player);
             }
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
             // Their rows couldn't be read. Loading nothing and saving on quit would write the empty slate over
@@ -636,7 +639,8 @@ public final class ProfileManager {
         return refused.contains(player);
     }
 
-    private void join(Player player) {
+    // true unless the preload already showed that no coop payout is waiting
+    private boolean join(Player player) {
         UUID uuid = player.getUniqueId();
         Preloaded ready = preloaded.remove(uuid);
         if (ready != null) {
@@ -648,10 +652,7 @@ public final class ProfileManager {
                 plugin.islands().preloaded(ready.island());
             }
             forgetMissingIsland(uuid);
-            if (!ready.payouts().isEmpty()) {
-                deliverCoopPayouts(player);
-            }
-            return;
+            return !ready.payouts().isEmpty();
         }
         PlayerHandoff handoff = handoff();
         if (handoff != null && !claimed.containsKey(uuid)) {
@@ -664,7 +665,7 @@ public final class ProfileManager {
         }
         loadOnJoin(player);
         forgetMissingIsland(uuid);
-        deliverCoopPayouts(player);
+        return true;
     }
 
     // the player may have made their island on another server since this one last looked
@@ -855,7 +856,17 @@ public final class ProfileManager {
         }
         long now = System.currentTimeMillis();
         switch (saveRequests.request(uuid, now)) {
-            case NOW -> report(autosaveTracked(player), written == null ? List.of() : List.of(written));
+            case NOW -> {
+                // includes anyone folded into a deferred save that never ran
+                List<CompletableFuture<Boolean>> waiting = saveWaiters.remove(uuid);
+                if (waiting == null) {
+                    waiting = new java.util.ArrayList<>();
+                }
+                if (written != null) {
+                    waiting.add(written);
+                }
+                report(autosaveTracked(player), waiting);
+            }
             case DEFERRED -> {
                 if (written != null) {
                     saveWaiters.computeIfAbsent(uuid, k -> new java.util.ArrayList<>()).add(written);
@@ -898,8 +909,12 @@ public final class ProfileManager {
             Runnable finish = () -> waiting.forEach(w -> w.complete(result));
             if (Bukkit.isPrimaryThread() || !plugin.isEnabled()) {
                 finish.run();
-            } else {
+                return;
+            }
+            try {
                 Bukkit.getScheduler().runTask(plugin, finish);
+            } catch (org.bukkit.plugin.IllegalPluginAccessException disabling) {
+                finish.run();
             }
         });
     }
@@ -978,13 +993,21 @@ public final class ProfileManager {
             name = cleanName(name);
         }
         Profile profile = buildProfile(player, gamemode, name, existing);
+        // asked before the profile exists: a refused switch must not leave a new profile behind
+        UUID current = getActiveProfileId(player.getUniqueId());
+        if (current != null) {
+            Reason refused = plugin.bank().moving(player.getUniqueId()) ? new Reason("profile.errors.bank-busy")
+                    : askSwitch(player, current, profile.id(), ProfilePreSwitchEvent.Cause.COMMAND);
+            if (refused != null) {
+                return CompletableFuture.failedFuture(new ReasonException(refused));
+            }
+        }
         storage.insertProfile(profile);
         cacheProfile(profile);
         reloadProfiles(player.getUniqueId());
         fireCreated(profile);
         // the caller says "welcome to your new island", so no second line about one being made
-        return switchProfile(player, profile.id(), false, ProfilePreSwitchEvent.Cause.COMMAND)
-                .thenApply(ok -> profile);
+        return switchProfile(player, profile.id(), false, null).thenApply(ok -> profile);
     }
 
     /**
@@ -996,8 +1019,23 @@ public final class ProfileManager {
         return switchProfile(player, targetId, true, ProfilePreSwitchEvent.Cause.COMMAND);
     }
 
+    // Lets other plugins flush what they hold for the old profile, or refuse while a write of theirs is in
+    // flight. Null when the switch may go on.
+    private static @Nullable Reason askSwitch(Player player, UUID from, UUID to, ProfilePreSwitchEvent.Cause cause) {
+        ProfilePreSwitchEvent pre = new ProfilePreSwitchEvent(player, from, to, cause);
+        Bukkit.getPluginManager().callEvent(pre);
+        if (!pre.isCancelled()) {
+            return null;
+        }
+        String why = pre.getDenyMessage();
+        return why == null || why.isBlank()
+                ? new Reason("profile.errors.plugin-busy")
+                : new Reason("profile.errors.plugin-refused", "reason", why);
+    }
+
+    // a null cause means the caller has already asked other plugins
     private CompletableFuture<Boolean> switchProfile(Player player, UUID targetId, boolean announceNewIsland,
-                                                     ProfilePreSwitchEvent.Cause cause) {
+                                                     @Nullable ProfilePreSwitchEvent.Cause cause) {
         UUID uuid = player.getUniqueId();
         Profile target = getProfile(targetId);
         if (target == null || !canUse(uuid, target)) {
@@ -1022,16 +1060,11 @@ public final class ProfileManager {
             return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.storage")));
         }
 
-        // Other plugins flush what they hold for the old profile here, or refuse while a write of theirs is in
-        // flight. Before the close below, so what they hand back is saved with the profile it belongs to.
+        // before the close below, so what other plugins hand back is saved with the profile it belongs to
         if (current != null) {
-            ProfilePreSwitchEvent pre = new ProfilePreSwitchEvent(player, current, targetId, cause);
-            Bukkit.getPluginManager().callEvent(pre);
-            if (pre.isCancelled()) {
-                String why = pre.getDenyMessage();
-                return CompletableFuture.failedFuture(new ReasonException(why == null || why.isBlank()
-                        ? new Reason("profile.errors.plugin-busy")
-                        : new Reason("profile.errors.plugin-refused", "reason", why)));
+            Reason refused = cause == null ? null : askSwitch(player, current, targetId, cause);
+            if (refused != null) {
+                return CompletableFuture.failedFuture(new ReasonException(refused));
             }
             if (!player.isOnline() || !current.equals(activeProfile.get(uuid))) {
                 return CompletableFuture.completedFuture(false);   // a listener kicked or moved them
@@ -1055,8 +1088,8 @@ public final class ProfileManager {
         storage.setActiveProfile(uuid, targetId);
         activeProfile.put(uuid, targetId);
         state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
-        deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
         Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, current, targetId));
+        deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
 
         // take them to the target island (creating it if this profile has never had one)
         if (announceNewIsland && plugin.islands().getIslandByProfile(targetId) == null) {
@@ -1205,6 +1238,8 @@ public final class ProfileManager {
         // refused there, and nothing below may have happened by then.
         // fresh: a coop member on another server may have just created the island
         Island island = plugin.islands().getIslandByProfileFresh(targetId);
+        java.util.Set<UUID> formerMembers = target.members().stream().map(ProfileMember::uuid)
+                .filter(member -> !member.equals(uuid)).collect(java.util.stream.Collectors.toUnmodifiableSet());
         CompletableFuture<Void> claimed = island != null
                 ? plugin.islands().claimForDelete(island.id())
                 : CompletableFuture.completedFuture(null);
@@ -1228,7 +1263,7 @@ public final class ProfileManager {
                     : CompletableFuture.completedFuture(null);
             return worldDelete
                     .thenRun(() -> storage.deleteProfile(targetId))
-                    .thenRun(() -> fireDeleted(targetId, uuid))
+                    .thenRun(() -> fireDeleted(targetId, uuid, formerMembers))
                     .thenApply(ignored -> true)
                     .whenComplete((ok, error) -> {
                         profileCache.remove(targetId);   // anything that re-read it meanwhile
@@ -1249,7 +1284,7 @@ public final class ProfileManager {
                 CoopMemberRemoveEvent.Settlement.PAYOUT));
     }
 
-    // listeners expect the main thread
+    // listeners expect the main thread; a delete can finish on the storage thread
     private void fireOnMain(java.util.function.Supplier<org.bukkit.event.Event> event) {
         Runnable fire = () -> Bukkit.getPluginManager().callEvent(event.get());
         if (Bukkit.isPrimaryThread()) {
@@ -1259,14 +1294,8 @@ public final class ProfileManager {
         }
     }
 
-    // listeners expect the main thread; the delete can finish on the storage thread
-    private void fireDeleted(UUID profileId, UUID owner) {
-        Runnable fire = () -> Bukkit.getPluginManager().callEvent(new ProfileDeleteEvent(profileId, owner));
-        if (Bukkit.isPrimaryThread()) {
-            fire.run();
-        } else if (plugin.isEnabled()) {
-            Bukkit.getScheduler().runTask(plugin, fire);
-        }
+    private void fireDeleted(UUID profileId, UUID owner, java.util.Set<UUID> formerMembers) {
+        fireOnMain(() -> new ProfileDeleteEvent(profileId, owner, formerMembers));
     }
 
     /**
@@ -1703,11 +1732,12 @@ public final class ProfileManager {
                 }
             }
             if (settled) {
-                storage.removeCoopPayout(uuid, from);
                 if (current != null) {
-                    // other plugins move what they keep for this player on the coop to where the payout went
+                    // Other plugins move what they keep for this player on the coop to where the payout went.
+                    // Before the record goes, so a crash in between fires it again rather than never.
                     Bukkit.getPluginManager().callEvent(new CoopPayoutEvent(player, from, current));
                 }
+                storage.removeCoopPayout(uuid, from);
             }
         }
     }

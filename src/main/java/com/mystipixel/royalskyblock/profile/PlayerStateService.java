@@ -170,26 +170,8 @@ public final class PlayerStateService {
             return;
         }
         loadFailed.remove(player.getUniqueId());
-        // slots another plugin manages were never saved, so restoring over them would delete or duplicate the item
-        for (int slot : externallyManagedSlots()) {
-            if (slot < restored.length) {
-                restored[slot] = player.getInventory().getItem(slot);
-            }
-        }
-        // Tagged items stay with the player: back into the slot they were in, or the nearest free one if the
-        // profile has something there.
-        List<ItemStack> displaced = new java.util.ArrayList<>();
-        ItemStack[] carried = player.getInventory().getContents();
-        for (int slot = 0; slot < carried.length && slot < restored.length; slot++) {
-            if (!keptAcrossProfiles(carried[slot])) {
-                continue;
-            }
-            if (restored[slot] == null || restored[slot].isEmpty()) {
-                restored[slot] = carried[slot];
-            } else {
-                displaced.add(carried[slot]);
-            }
-        }
+        List<ItemStack> displaced = keepWithPlayer(restored, player.getInventory().getContents(),
+                externallyManagedSlots(), PlayerStateService::keptAcrossProfiles);
         player.getInventory().setContents(restored);
         for (ItemStack item : displaced) {
             for (ItemStack left : player.getInventory().addItem(item).values()) {
@@ -218,6 +200,40 @@ public final class PlayerStateService {
      */
     public static final org.bukkit.NamespacedKey KEEP_ACROSS_PROFILES =
             new org.bukkit.NamespacedKey("royalskyblock", "keep_across_profiles");
+
+    /**
+     * Puts what belongs to the player rather than the profile into {@code restored}: the live contents of
+     * slots another plugin manages (never saved, so restoring over them would delete or copy the item), and
+     * tagged items, back in their slot. A tagged item saved in the row by an older version is dropped from it,
+     * since the player carries the real one. Returns the tagged items whose slot the profile uses.
+     */
+    static <T> List<T> keepWithPlayer(T[] restored, T[] carried, int[] managedSlots,
+                                      java.util.function.Predicate<T> tagged) {
+        for (int slot = 0; slot < restored.length; slot++) {
+            if (tagged.test(restored[slot])) {
+                restored[slot] = null;
+            }
+        }
+        java.util.Set<Integer> managed = new java.util.HashSet<>();
+        for (int slot : managedSlots) {
+            if (slot < restored.length && slot < carried.length) {
+                restored[slot] = carried[slot];
+                managed.add(slot);
+            }
+        }
+        List<T> displaced = new java.util.ArrayList<>();
+        for (int slot = 0; slot < carried.length; slot++) {
+            if (managed.contains(slot) || !tagged.test(carried[slot])) {
+                continue;
+            }
+            if (slot < restored.length && restored[slot] == null) {
+                restored[slot] = carried[slot];
+            } else {
+                displaced.add(carried[slot]);
+            }
+        }
+        return displaced;
+    }
 
     static boolean keptAcrossProfiles(@Nullable ItemStack item) {
         if (item == null || item.isEmpty() || !item.hasItemMeta()) {
@@ -256,7 +272,7 @@ public final class PlayerStateService {
                 return null;
             }
             for (ItemStack item : items) {
-                if (item != null && !item.getType().isAir()) {
+                if (item != null && !item.getType().isAir() && !keptAcrossProfiles(item)) {
                     out.add(item);
                 }
             }

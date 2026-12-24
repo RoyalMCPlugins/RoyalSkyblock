@@ -112,7 +112,7 @@ island:
     visitor-mode: read-only
     # A coop member has member rights (build, chests, pickup, minions) only while the coop is their
     # ACTIVE profile. On another of their profiles, Ironman included, they are a visitor on the coop
-    # island, so items cannot move between a player's profiles through a shared island.
+    # island, so they cannot carry chest contents or drops over to that other profile.
     # false = the old behaviour: anyone on the roster has member rights whatever profile they are on.
     members-need-active-profile: true
 

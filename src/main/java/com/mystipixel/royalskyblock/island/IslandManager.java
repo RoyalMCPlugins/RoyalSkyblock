@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.island;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.api.IslandCatchupEvent;
+import com.mystipixel.royalskyblock.api.IslandDeleteEvent;
 import com.mystipixel.royalskyblock.api.IslandPreDeleteEvent;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.message.ReasonException;
@@ -721,6 +722,11 @@ public final class IslandManager {
                     byId.remove(islandId);
                     profileToIsland.remove(island.profileId());
                 })
+                .thenCompose(ignored -> onMain(() -> {
+                    plugin.getServer().getPluginManager().callEvent(
+                            new IslandDeleteEvent(islandId, island.profileId(), worldName));
+                    return (Void) null;
+                }))
                 .thenCompose(ignored -> worlds.deleteIsland(worldName).exceptionally(error -> {
                     plugin.getLogger().warning("Island " + islandId + " is deleted, but its world " + worldName
                             + " could not be removed (" + error.getMessage() + "). It is archived in the trash;"

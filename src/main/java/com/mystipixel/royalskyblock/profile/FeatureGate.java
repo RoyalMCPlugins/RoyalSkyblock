@@ -53,8 +53,13 @@ public final class FeatureGate {
                     + " Cancellable and have a public getPlayer() that returns a Player.");
             return false;
         }
-        if (registered.putIfAbsent(type, name) != null) {
-            return true;
+        String before = registered.putIfAbsent(type, name);
+        if (before != null) {
+            if (!before.equals(name)) {
+                plugin.getLogger().warning(type.getName() + " is already gated as '" + before + "', so '" + name
+                        + "' is ignored. Give the event a getFeature() to name the feature per event.");
+            }
+            return before.equals(name);
         }
         try {
             Bukkit.getPluginManager().registerEvent(type, owner, EventPriority.LOW, (listener, event) -> {
@@ -103,18 +108,22 @@ public final class FeatureGate {
 
     private void handle(Event event, Shape shape, String registeredFeature) {
         try {
-            if (!(shape.player().invoke(event) instanceof Player actor)) {
-                return;
-            }
+            Player actor = (Player) shape.player().invoke(event);
             String feature = registeredFeature;
             if (shape.feature() != null && shape.feature().invoke(event) instanceof String own && !own.isBlank()) {
                 feature = own;
             }
-            Gamemode blocking = blockingMode(actor, feature);
-            if (blocking != null) {
-                ((Cancellable) event).setCancelled(true);
-                plugin.messages().send(actor, "profile.blocked-feature", "gamemode", blocking.key());
-                return;
+            if (actor != null) {
+                Verdict own = verdict(actor, feature);
+                if (own.blocked()) {
+                    ((Cancellable) event).setCancelled(true);
+                    if (own.mode() == null) {
+                        plugin.messages().send(actor, "profile.feature-loading");
+                    } else {
+                        plugin.messages().send(actor, "profile.blocked-feature", "gamemode", own.mode().key());
+                    }
+                    return;
+                }
             }
             Player other = null;
             if (shape.other() != null) {
@@ -122,11 +131,15 @@ public final class FeatureGate {
                 other = value instanceof Player online ? online
                         : value instanceof UUID id ? Bukkit.getPlayer(id) : null;
             }
-            Gamemode theirs = other == null ? null : blockingMode(other, feature);
-            if (theirs != null) {
+            Verdict theirs = other == null ? ALLOWED : verdict(other, feature);
+            if (theirs.blocked()) {
                 ((Cancellable) event).setCancelled(true);
-                plugin.messages().send(actor, "profile.blocked-feature-other",
-                        "player", other.getName(), "gamemode", theirs.key());
+                if (actor != null && theirs.mode() == null) {
+                    plugin.messages().send(actor, "profile.feature-loading");
+                } else if (actor != null) {
+                    plugin.messages().send(actor, "profile.blocked-feature-other",
+                            "player", other.getName(), "gamemode", theirs.mode().key());
+                }
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             // an unreadable event is refused: letting it through would lift the rule without anyone noticing
@@ -136,24 +149,30 @@ public final class FeatureGate {
         }
     }
 
-    /** Whether the player's loaded active profile blocks {@code feature}. Sends nothing. */
+    /**
+     * Whether the player's active profile blocks {@code feature}; also true while it is still loading, when
+     * the answer isn't known yet. Sends nothing.
+     */
     public boolean blocked(Player player, String feature) {
-        return blockingMode(player, feature) != null;
+        return verdict(player, feature).blocked();
     }
 
-    // the gamemode that blocks it, or null when it is allowed
-    private @Nullable Gamemode blockingMode(Player player, String feature) {
-        if (feature == null || player.hasPermission("royalskyblock.gamemode.bypass")) {
-            return null;
-        }
+    // mode is null when blocked only because the profile isn't loaded yet
+    private record Verdict(boolean blocked, @Nullable Gamemode mode) {
+    }
+
+    private static final Verdict ALLOWED = new Verdict(false, null);
+
+    private Verdict verdict(Player player, String feature) {
         ProfileManager profiles = plugin.profilesOrNull();
-        if (profiles == null) {
-            return null;
+        if (feature == null || profiles == null || player.hasPermission("royalskyblock.gamemode.bypass")) {
+            return ALLOWED;
         }
         Profile profile = profiles.cachedProfile(profiles.loadedActiveProfileId(player.getUniqueId()));
-        if (profile == null || !plugin.gamemodes().isFeatureBlocked(profile.gamemode(), feature)) {
-            return null;
+        if (profile == null) {
+            return new Verdict(true, null);
         }
-        return profile.gamemode();
+        return plugin.gamemodes().isFeatureBlocked(profile.gamemode(), feature)
+                ? new Verdict(true, profile.gamemode()) : ALLOWED;
     }
 }
