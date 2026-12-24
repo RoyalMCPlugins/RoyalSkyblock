@@ -53,6 +53,29 @@ class CoopRulesTest {
     }
 
     @Test
+    void aCoOwnerCanOnlyTakeOverWithoutVotes() {
+        YamlConfiguration config = new YamlConfiguration();
+        assertTrue(CoopRules.of(config).takeOver());
+        config.set("coop.kick.inactive-days", 0);
+        assertFalse(CoopRules.of(config).takeOver());
+        config.set("coop.kick.inactive-days", 35);
+        config.set("coop.kick.mode", "vote");
+        assertFalse(CoopRules.of(config).takeOver());
+    }
+
+    @Test
+    void beingAwayCountsFromTheLastTimeAnyoneSawThem() {
+        CoopRules rules = CoopRules.of(new YamlConfiguration());
+        long day = TimeUnit.DAYS.toMillis(1);
+        long now = 1000 * day;
+        assertTrue(rules.inactive(CoopRules.lastSeen(1, 0, now - 35 * day, now), now));
+        assertFalse(rules.inactive(CoopRules.lastSeen(1, 0, now - 35 * day + 1, now), now));
+        assertFalse(rules.inactive(CoopRules.lastSeen(1, now - day, now - 90 * day, now), now), "on another server");
+        assertFalse(rules.inactive(CoopRules.lastSeen(now - day, 0, now - 90 * day, now), now), "joined since");
+        assertFalse(rules.inactive(CoopRules.lastSeen(1, 0, 0, now), now), "nobody knows");
+    }
+
+    @Test
     void anOwnerWhoPlaysCannotBeVotedOut() {
         assertEquals(CoopRules.Step.OWNER_ACTIVE, rules(100, 10).step(3, true, false));
         assertEquals(CoopRules.Step.VOTE, rules(100, 10).step(3, true, true));

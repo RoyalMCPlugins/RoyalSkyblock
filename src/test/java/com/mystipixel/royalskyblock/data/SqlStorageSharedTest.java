@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
@@ -665,6 +666,28 @@ class SqlStorageSharedTest {
         assertEquals(7, row.inventory()[0]);
         assertEquals(java.util.Map.of(), row.notes());
         assertEquals(SqlStorage.SCHEMA_VERSION, schemaVersion());
+    }
+
+    @Test
+    void coopHistoryIsSharedNewestFirstAndGoesWithTheProfile() throws Exception {
+        open("a");
+        try (Connection c = raw(); Statement st = c.createStatement()) {
+            st.executeUpdate("DROP TABLE coop_history");
+            st.executeUpdate("UPDATE rsb_schema_version SET version = 6 WHERE id = 1");
+        }
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        assertEquals(SqlStorage.SCHEMA_VERSION, schemaVersion());
+        UUID coop = UUID.randomUUID();
+        CoopEvent joined = new CoopEvent(CoopEvent.Type.JOIN, UUID.randomUUID(), "Alex", UUID.randomUUID(), "Steve", 900);
+        CoopEvent left = new CoopEvent(CoopEvent.Type.LEAVE, joined.player(), "Alex", null, null, 100);
+        a.addCoopEvent(coop, joined);
+        b.addCoopEvent(coop, left);
+        a.addCoopEvent(UUID.randomUUID(), joined);
+        assertEquals(List.of(left, joined), a.getCoopHistory(coop, 10), "in the order it happened, whatever the clocks say");
+        assertEquals(List.of(left), a.getCoopHistory(coop, 1));
+        assertTrue(a.deleteProfile(coop));
+        assertTrue(b.getCoopHistory(coop, 10).isEmpty());
     }
 
     @Test

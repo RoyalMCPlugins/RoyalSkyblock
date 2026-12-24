@@ -3,6 +3,7 @@ package com.mystipixel.royalskyblock.gui;
 import com.mystipixel.royalskyblock.gui.menu.MenuText;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.island.IslandSetting;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
@@ -39,11 +40,15 @@ class MenuTextDefaultsTest {
                     "entry.action-enable", "entry.action-disable", "entry.action-locked")),
             Map.entry("island/visit", List.of("entry.name", "entry.lore")),
             Map.entry("coop/coop", List.of("header.item", "header.lore", "header.row", "entry.name", "entry.lore",
-                    "entry.lore-manageable")),
+                    "entry.lore-manageable", "entry.lore-replaceable", "buttons.history.item", "buttons.history.lore",
+                    "buttons.history.row")),
+            Map.entry("coop/coop-history", List.of("empty.item", "empty.lore", "unavailable.item", "unavailable.lore",
+                    "entry.date-format", "entry.lore", "entry.lore-by", "entry.lore-invited", "entry.lore-takeover")),
             Map.entry("coop/coop-invite", List.of("entry.name", "entry.lore")),
             Map.entry("coop/coop-member", List.of("header.name", "header.lore", "header.row",
                     "buttons.promote.item", "buttons.promote.lore", "buttons.demote.item", "buttons.demote.lore",
-                    "buttons.transfer.item", "buttons.transfer.lore", "buttons.kick.item", "buttons.kick.lore")),
+                    "buttons.transfer.item", "buttons.transfer.lore", "buttons.kick.item", "buttons.kick.lore",
+                    "buttons.takeover.item", "buttons.takeover.lore", "buttons.takeover.row")),
             Map.entry("bank/coop-bank-txns", List.of("back.item", "back.lore", "empty.item", "empty.lore",
                     "entry.lore", "entry.lore-note", "types.deposit", "types.withdraw", "types.upgrade",
                     "types.interest", "types.other")),
@@ -99,6 +104,10 @@ class MenuTextDefaultsTest {
             for (String path : BANK_READS) {
                 assertTrue(cfg.isSet(path), "gui/" + bank + ".yml is missing " + path);
             }
+        }
+        for (CoopEvent.Type type : CoopEvent.Type.values()) {
+            assertTrue(MenuLayoutTest.menu("coop/coop-history").isSet("types." + type.key()),
+                    "gui/coop/coop-history.yml is missing types." + type.key());
         }
         YamlConfiguration settings = MenuLayoutTest.menu("island/settings");
         for (IslandSetting setting : IslandSetting.values()) {

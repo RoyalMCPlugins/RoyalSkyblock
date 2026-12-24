@@ -20,6 +20,7 @@ import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.island.IslandSetting;
 import com.mystipixel.royalskyblock.level.LevelConfig;
 import com.mystipixel.royalskyblock.perk.Perk;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.util.Text;
 import org.bukkit.Bukkit;
@@ -40,6 +41,9 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,6 +76,7 @@ public final class GuiManager implements Listener {
     public static final String COOP = "coop";
     public static final String COOP_INVITE = "coop-invite";
     public static final String COOP_MEMBER = "coop-member";
+    public static final String COOP_HISTORY = "coop-history";
     public static final String BANK_HUB = "bank-hub";
     public static final String BANK_PERSONAL = "bank-personal";
     public static final String COOP_BANK = "coop-bank";
@@ -86,7 +91,7 @@ public final class GuiManager implements Listener {
             "core/main", "core/confirm-delete",
             "profile/profiles", "profile/create-profile",
             "island/manage", "island/settings", "island/upgrades", "island/visit",
-            "coop/coop", "coop/coop-invite", "coop/coop-member",
+            "coop/coop", "coop/coop-invite", "coop/coop-member", "coop/coop-history",
             "bank/bank-hub", "bank/bank-personal", "bank/coop-bank", "bank/coop-bank-txns",
             "level/level", "level/top", "level/perks",
     };
@@ -97,7 +102,7 @@ public final class GuiManager implements Listener {
 
     // data-driven menus: each render, their fillX builder paints a fresh MenuCanvas (see renderDynamic)
     private static final Set<String> ECO_DYNAMIC = Set.of(
-            PROFILES, SETTINGS, UPGRADES, VISIT, COOP, COOP_INVITE, COOP_MEMBER,
+            PROFILES, SETTINGS, UPGRADES, VISIT, COOP, COOP_INVITE, COOP_MEMBER, COOP_HISTORY,
             BANK_PERSONAL, COOP_BANK, COOP_BANK_TXNS, LEVEL, TOP, PERKS);
 
     // eco menus currently open, so tickOpenMenus can refresh one in place
@@ -298,6 +303,10 @@ public final class GuiManager implements Listener {
         }
         if (menuId.equals(COOP_MEMBER)) {
             fillCoopMember(player, template, canvas);
+            return;
+        }
+        if (menuId.equals(COOP_HISTORY)) {
+            fillCoopHistory(player, template, canvas);
             return;
         }
         if (menuId.equals(COOP_BANK)) {
@@ -832,7 +841,14 @@ public final class GuiManager implements Listener {
                 "owner", ownerName(profile),
                 "members", String.valueOf(profile.memberCount()),
                 "max", String.valueOf(coopMax(profile)))));
+        int historySlot = text.slot("buttons.history");
+        // a menu file from before this button may have its own item there; /is history opens the menu too
+        if (template.slots().stream().noneMatch(slot -> slot.index() == historySlot)) {
+            int history = place(canvas, historySlot, button(text, "buttons.history", "lore", ph()));
+            onClick(canvas, history, (viewer, right) -> open(viewer, COOP_HISTORY));
+        }
 
+        boolean mayTakeOver = myRole == IslandRole.CO_OWNER && plugin.profiles().coopRules().takeOver();
         List<com.mystipixel.royalskyblock.profile.ProfileMember> members = new ArrayList<>(profile.members());
         members.sort((a, b) -> Integer.compare(roleRank(a.role()), roleRank(b.role())));
 
@@ -843,8 +859,10 @@ public final class GuiManager implements Listener {
             boolean manageable = canManage
                     && member.role() != IslandRole.OWNER
                     && !member.uuid().equals(player.getUniqueId());
-            canvas.setItem(slot, memberIcon(member, text, "entry.name", manageable ? "entry.lore-manageable" : "entry.lore"));
-            if (manageable) {
+            boolean replaceable = mayTakeOver && member.role() == IslandRole.OWNER;
+            canvas.setItem(slot, memberIcon(member, text, "entry.name", manageable ? "entry.lore-manageable"
+                    : replaceable ? "entry.lore-replaceable" : "entry.lore"));
+            if (manageable || replaceable) {
                 canvas.putAction(slot, (viewer, right) -> open(viewer, COOP_MEMBER, member.name()));
             }
         }
@@ -869,6 +887,24 @@ public final class GuiManager implements Listener {
         int header = text.slot("header");
         if (header >= 0) {
             canvas.setItem(header, memberIcon(target, text, "header.name", "header.lore"));
+        }
+
+        if (target.role() == IslandRole.OWNER) {
+            // nobody kicks or demotes the owner; a co-owner may replace one who has been away long enough
+            if (active.roleOf(player.getUniqueId()) == IslandRole.CO_OWNER && plugin.profiles().coopRules().takeOver()) {
+                ph.put("days", String.valueOf(plugin.profiles().coopRules().inactiveDays()));
+                int takeOver = place(canvas, text.slot("buttons.takeover"), button(text, "buttons.takeover", "lore", ph));
+                onClick(canvas, takeOver, (viewer, right) -> {
+                    Reason refused = plugin.profiles().takeOver(viewer);
+                    if (refused != null) {
+                        plugin.messages().send(viewer, "coop.role-error", "error", plugin.messages().raw(refused));
+                    } else {
+                        plugin.messages().send(viewer, "coop.you-owner");
+                    }
+                    open(viewer, COOP);
+                });
+            }
+            return;
         }
 
         // promote / demote (owner only)
@@ -903,6 +939,57 @@ public final class GuiManager implements Listener {
                 open(viewer, COOP_MEMBER, target.name());
             }
         });
+    }
+
+    private void fillCoopHistory(Player player, MenuTemplate template, MenuCanvas canvas) {
+        Profile profile = plugin.profiles().getActiveProfile(player);
+        List<Integer> slots = template.contentSlots();
+        if (profile == null || slots.isEmpty()) {
+            return;
+        }
+        MenuText text = template.text();
+        List<CoopEvent> events;
+        try {
+            events = plugin.profiles().coopHistory(profile, slots.size());
+        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+            plugin.getLogger().warning(e.getMessage());
+            canvas.setItem(slots.get(0), button(text, "unavailable", "lore", ph()));
+            return;
+        }
+        if (events.isEmpty()) {
+            canvas.setItem(slots.get(0), button(text, "empty", "lore", ph()));
+            return;
+        }
+        DateTimeFormatter dates = dateFormat(text.text("entry.date-format"));
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < events.size() && i < slots.size(); i++) {
+            canvas.setItem(slots.get(i), historyIcon(events.get(i), text, dates, now));
+        }
+    }
+
+    private DateTimeFormatter dateFormat(String pattern) {
+        try {
+            return DateTimeFormatter.ofPattern(pattern).withZone(ZoneId.systemDefault());
+        } catch (IllegalArgumentException e) {
+            plugin.getLogger().warning("gui/coop/coop-history.yml: entry.date-format '" + pattern + "' is not a date"
+                    + " format: " + e.getMessage());
+            return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+        }
+    }
+
+    private ItemStack historyIcon(CoopEvent event, MenuText text, DateTimeFormatter dates, long now) {
+        String lore = event.actorName() == null ? "entry.lore" : switch (event.type()) {
+            case JOIN -> "entry.lore-invited";
+            case TAKEOVER -> "entry.lore-takeover";
+            default -> "entry.lore-by";
+        };
+        Map<String, String> ph = ph(
+                "player", event.playerName(),
+                "actor", event.actorName() == null ? "" : event.actorName(),
+                "date", dates.format(Instant.ofEpochMilli(event.at())),
+                "time", formatDuration(Math.max(1, (now - event.at()) / 1000)));
+        return item(MenuText.fill(text.text("types." + event.type().key()), ph),
+                MenuText.fill(text.lines(lore), ph, Map.of()));
     }
 
     private boolean bankReadable(Player player, boolean coop) {

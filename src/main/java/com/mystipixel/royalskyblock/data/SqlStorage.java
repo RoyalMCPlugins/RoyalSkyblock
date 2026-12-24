@@ -3,6 +3,7 @@ package com.mystipixel.royalskyblock.data;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.Gamemode;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
@@ -49,7 +50,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 6;
+    static final int SCHEMA_VERSION = 7;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -165,6 +166,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 6) {
                 addColumnIfMissing(c, "profile_data", "notes", "TEXT");
+            }
+            if (from < 7) {
+                createCoopHistoryTable(c);
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -314,6 +318,19 @@ public final class SqlStorage implements Storage {
                     + ", PRIMARY KEY (profile_id, target_uuid, voter_uuid))");
         }
         createIndexIfMissing(c, "idx_coop_forfeits_expires", "coop_forfeits", "expires_at");
+    }
+
+    private void createCoopHistoryTable(Connection c) throws SQLException {
+        String id = mysql() ? "VARCHAR(36)" : "TEXT";
+        String name = mysql() ? "VARCHAR(32)" : "TEXT";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_history (id "
+                    + (mysql() ? "BIGINT PRIMARY KEY AUTO_INCREMENT" : "INTEGER PRIMARY KEY AUTOINCREMENT")
+                    + ", profile_id " + id + " NOT NULL, type " + name + " NOT NULL, player_uuid " + id + " NOT NULL"
+                    + ", player_name " + name + " NOT NULL, actor_uuid " + id + ", actor_name " + name
+                    + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
+        }
+        createIndexIfMissing(c, "idx_coop_history_profile", "coop_history", "profile_id, id");
     }
 
     // ADD COLUMN unless the metadata says it exists. Throws: a half-migrated schema breaks every read, and the
@@ -964,6 +981,10 @@ public final class SqlStorage implements Storage {
                     st.setString(1, id.toString());
                     st.executeUpdate();
                 }
+                try (PreparedStatement st = c.prepareStatement("DELETE FROM coop_history WHERE profile_id = ?")) {
+                    st.setString(1, id.toString());
+                    st.executeUpdate();
+                }
                 try (PreparedStatement st = c.prepareStatement("DELETE FROM profiles WHERE id = ?")) {
                     st.setString(1, id.toString());
                     st.executeUpdate();
@@ -1478,6 +1499,50 @@ public final class SqlStorage implements Storage {
     public void clearKickVotes(UUID profileId, UUID member) {
         update("clear the votes about " + member, "DELETE FROM coop_kick_votes WHERE profile_id = ?"
                 + " AND (target_uuid = ? OR voter_uuid = ?)", profileId, member, member);
+    }
+
+    @Override
+    public void addCoopEvent(UUID profileId, CoopEvent event) {
+        String what = "add " + event.type() + " to the history of coop " + profileId;
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "INSERT INTO coop_history (profile_id, type, player_uuid, player_name, actor_uuid, actor_name, created_at)"
+                        + " VALUES (?,?,?,?,?,?,?)")) {
+            st.setString(1, profileId.toString());
+            st.setString(2, event.type().name());
+            st.setString(3, event.player().toString());
+            st.setString(4, event.playerName());
+            st.setString(5, event.actor() == null ? null : event.actor().toString());
+            st.setString(6, event.actorName());
+            st.setLong(7, event.at());
+            st.executeUpdate();
+        } catch (SQLException e) {
+            logger.warning("Could not " + what + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public List<CoopEvent> getCoopHistory(UUID profileId, int limit) {
+        List<CoopEvent> out = new ArrayList<>();
+        // by id, not time: the clocks of servers sharing the database can differ
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT type, player_uuid, player_name, actor_uuid, actor_name, created_at FROM coop_history"
+                        + " WHERE profile_id = ? ORDER BY id DESC LIMIT ?")) {
+            st.setString(1, profileId.toString());
+            st.setInt(2, Math.max(1, limit));
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    CoopEvent.Type type = CoopEvent.Type.byName(rs.getString(1));
+                    if (type != null) {
+                        String actor = rs.getString(4);
+                        out.add(new CoopEvent(type, UUID.fromString(rs.getString(2)), rs.getString(3),
+                                actor == null ? null : UUID.fromString(actor), rs.getString(5), rs.getLong(6)));
+                    }
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read the history of coop " + profileId + ": " + e.getMessage(), e);
+        }
     }
 
     @Override

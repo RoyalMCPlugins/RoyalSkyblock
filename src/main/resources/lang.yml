@@ -241,6 +241,7 @@ messages:
     role-error: "&c%error%"
     you-promoted: "&aYou were promoted to &eco-owner&a of the island!"
     you-demoted: "&eYou were set back to a regular member."
+    taken-over: "&e%player% &7took over as owner: the owner had been away for a long time."
     you-owner: "&6&l✦ &eYou are now the &6owner &eof the island!"
     invite-accept-hover: "&aClick to accept"
     invite-deny-hover: "&cClick to decline"
@@ -276,6 +277,11 @@ messages:
       rank-not-owner: "Only the owner can change member ranks."
       rank-self: "You can't change your own rank."
       transfer-not-owner: "Only the owner can transfer ownership."
+      # /is takeover
+      takeover-owner-active: "You can only take over after the owner has been offline for %days% days."
+      takeover-not-co-owner: "Only a co-owner can take over."
+      takeover-vote: "Members decide this together here: vote with /is kick."
+      takeover-off: "Taking over a coop is switched off on this server."
       transfer-self: "You already own this profile."
       transfer-profile-limit: "%player% already owns the maximum number of profiles (%max%)."
 
@@ -377,7 +383,7 @@ messages:
     level: "&8» &e/is level &8· &etop &7- island level and leaderboard"
     upgrade: "&8» &e/is upgrade &7- expand your island (size, guests, coop slots)"
     profile: "&8» &e/is profile &7- manage profiles (Solo / Coop / Ironman)"
-    coop: "&8» &e/is invite &8· &emembers &8· &echat &8· &etransfer &7- coop members, chat and ownership"
+    coop: "&8» &e/is invite &8· &emembers &8· &echat &8· &ehistory &8· &etransfer &7- coop members, chat and ownership"
     manage: "&8» &e/is manage &8· &esettings &7- island controls and privacy"
     guests: "&8» &e/is expel &8· &eban &8· &etrust &8· &eguests &7- who may visit and build"
     # one line for each /is command an extension adds

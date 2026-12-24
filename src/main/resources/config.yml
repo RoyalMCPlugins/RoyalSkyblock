@@ -268,9 +268,12 @@ coop:
     # vote only: days before someone who joined after the player has a say about them, so nobody can invite
     # an alt to get a member out. Until then they are not counted at all. 0 = at once.
     voter-days: 7
-    # vote only: in a two-player coop there is nobody to vote with, so one may remove the other after this
-    # many days offline. An owner can only be voted out after the same time; the longest-serving co-owner
-    # (else member) then becomes the owner. 0 = never.
+    # How many days someone has to be offline before the coop can go on without them. 0 = never.
+    #   owner  A co-owner can become the owner with /is takeover once the owner has been away this long. The
+    #          old owner stays on as a co-owner and keeps their things.
+    #   vote   In a two-player coop there is nobody to vote with, so one may remove the other after this
+    #          time. An owner can only be voted out after the same time; the longest-serving co-owner
+    #          (else member) then becomes the owner.
     inactive-days: 35
 
   # Shared coop bank, part of the built-in bank: levels, max balance and interest come from bank.yml,

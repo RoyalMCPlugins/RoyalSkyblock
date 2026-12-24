@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankTxn;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
@@ -187,6 +188,12 @@ public interface Storage {
 
     /** Drops every vote against and by a member who is gone. */
     void clearKickVotes(UUID profileId, UUID member);
+
+    /** Adds to a coop's history. A failure is only logged: what it describes has already happened. */
+    void addCoopEvent(UUID profileId, CoopEvent event);
+
+    /** The coop's latest history, newest first. Throws {@link StorageException}. */
+    List<CoopEvent> getCoopHistory(UUID profileId, int limit);
 
     /**
      * When any server sharing this store last had the player online, in epoch milliseconds; 0 when the store

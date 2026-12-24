@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
  * @param voteMillis     how long one vote counts
  * @param voterMillis    how long someone who joined after the target has to be a member before they may vote
  * @param inactiveMillis how long a member has to be away before a two-player coop may drop them, and before
- *                       an owner can be voted out; 0 = never
+ *                       an owner can be voted out or, without votes, replaced by a co-owner; 0 = never
  */
 public record CoopRules(boolean forfeit, long claimMillis, boolean vote, int votePercent, long voteMillis,
                         long voterMillis, long inactiveMillis) {
@@ -62,7 +62,21 @@ public record CoopRules(boolean forfeit, long claimMillis, boolean vote, int vot
         return inactiveMillis > 0 && now - lastSeen >= inactiveMillis;
     }
 
-    long inactiveDays() {
+    /** Whether a co-owner may take over from an owner who is away. Under the vote rules the members decide that. */
+    public boolean takeOver() {
+        return !vote && inactiveMillis > 0;
+    }
+
+    /**
+     * When a member was last around, from what the database and this server know (0 = nothing). When neither knows,
+     * such as after the player files were wiped, that is now: nobody is removed or replaced on a guess.
+     */
+    static long lastSeen(long joinedAt, long stored, long onThisServer, long now) {
+        long seen = Math.max(stored, onThisServer);
+        return seen <= 0 ? now : Math.max(joinedAt, seen);
+    }
+
+    public long inactiveDays() {
         return days(inactiveMillis);
     }
 

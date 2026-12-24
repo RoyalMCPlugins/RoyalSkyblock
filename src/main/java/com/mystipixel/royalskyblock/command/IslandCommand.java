@@ -809,6 +809,22 @@ public final class IslandCommand {
                 "coop.transferred", "coop.you-owner");
     }
 
+    void handleHistory(CommandSender sender) {
+        if (sender instanceof Player player) {
+            plugin.gui().open(player, GuiManager.COOP_HISTORY);
+        } else {
+            plugin.messages().send(sender, "general.players-only");
+        }
+    }
+
+    void handleTakeOver(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
+            return;
+        }
+        coopRoleCommand(player, player.getName(), plugin.profiles().takeOver(player), "coop.you-owner", null);
+    }
+
     void handlePromote(CommandSender sender, String[] args) {
         if (!(sender instanceof Player player)) {
             plugin.messages().send(sender, "general.players-only");

@@ -105,3 +105,14 @@ buttons:
       - "&eClick to remove!"
     row: 2
     column: 7
+  # shown instead of the others on the owner's own page, to a co-owner. %days% is coop.kick.inactive-days
+  takeover:
+    item: golden_helmet name:"&6&lTake Over"
+    lore:
+      - "&7Become the owner if %member% has"
+      - "&7been offline for &f%days% days&7."
+      - "&7They stay on as a co-owner."
+      - ""
+      - "&eClick to take over!"
+    row: 2
+    column: 5
