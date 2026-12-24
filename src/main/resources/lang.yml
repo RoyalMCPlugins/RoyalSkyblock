@@ -380,6 +380,8 @@ messages:
     coop: "&8» &e/is invite &8· &emembers &8· &echat &8· &etransfer &7- coop members, chat and ownership"
     manage: "&8» &e/is manage &8· &esettings &7- island controls and privacy"
     guests: "&8» &e/is expel &8· &eban &8· &etrust &8· &eguests &7- who may visit and build"
+    # one line for each /is command an extension adds
+    extension: "&8» &e/is %command% &7- %description%"
     delete: "&8» &e/is delete confirm &7- delete your island"
     admin: "&8» &e/is reload &8· &eadmin &7- admin tools (requires permission)"
 
