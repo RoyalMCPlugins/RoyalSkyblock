@@ -5,15 +5,19 @@ import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.block.Container;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Trident;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.ItemMergeEvent;
 import org.bukkit.event.entity.ItemSpawnEvent;
@@ -22,9 +26,18 @@ import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerPickupArrowEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -36,7 +49,7 @@ import java.util.UUID;
  */
 public final class ForeignItemListener implements Listener {
 
-    private record Death(String mark, Location at, int tick) {
+    private record Death(String mark, Location at, int tick, List<ItemStack> drops) {
     }
 
     private static final double DEATH_DROP_RANGE_SQUARED = 9;
@@ -45,6 +58,8 @@ public final class ForeignItemListener implements Listener {
     private final NamespacedKey key;
     // the drops of a death spawn right after its event, with nothing that says whose they are
     private @Nullable Death lastDeath;
+    // profiles of players quitting this tick: the server drops their cursor and crafting grid after the event
+    private final Map<UUID, UUID> quitting = new HashMap<>();
 
     public ForeignItemListener(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
@@ -68,11 +83,23 @@ public final class ForeignItemListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         lastDeath = active() && !event.getDrops().isEmpty()
-                ? new Death(markOf(event.getEntity()), event.getEntity().getLocation(), Bukkit.getCurrentTick()) : null;
+                ? new Death(markOf(event.getEntity()), event.getEntity().getLocation(), Bukkit.getCurrentTick(),
+                new ArrayList<>(event.getDrops())) : null;
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onSpawn(ItemSpawnEvent event) {
+        ItemStack stack = event.getEntity().getItemStack();
+        if (stack.getType() == Material.TRIDENT && active()) {
+            // a returning loyalty trident whose thrower died turns into an item
+            for (Trident trident : event.getLocation().getNearbyEntitiesByType(Trident.class, 2)) {
+                String mark = markOn(trident);
+                if (mark != null) {
+                    mark(event.getEntity(), mark);
+                    return;
+                }
+            }
+        }
         Death death = lastDeath;
         if (death == null) {
             return;
@@ -83,9 +110,48 @@ public final class ForeignItemListener implements Listener {
         }
         Location at = event.getLocation();
         if (Objects.equals(at.getWorld(), death.at().getWorld())
-                && at.distanceSquared(death.at()) <= DEATH_DROP_RANGE_SQUARED) {
+                && at.distanceSquared(death.at()) <= DEATH_DROP_RANGE_SQUARED && takeDrop(death.drops(), stack)) {
             mark(event.getEntity(), death.mark());
         }
+    }
+
+    // Type and amount only: other plugins may dress a stack while it spawns. Not "any item nearby", or a chest
+    // blown up in the same tick would be marked as the dead player's.
+    static boolean takeDrop(List<ItemStack> drops, ItemStack spawned) {
+        for (Iterator<ItemStack> left = drops.iterator(); left.hasNext(); ) {
+            ItemStack drop = left.next();
+            if (drop != null && drop.getType() == spawned.getType() && drop.getAmount() == spawned.getAmount()) {
+                left.remove();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Before the profile is unloaded for the quit.
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onQuit(PlayerQuitEvent event) {
+        UUID player = event.getPlayer().getUniqueId();
+        UUID profile = active() ? plugin.profiles().loadedActiveProfileId(player) : null;
+        if (profile != null && plugin.isEnabled()) {
+            quitting.put(player, profile);
+            Bukkit.getScheduler().runTask(plugin, () -> quitting.remove(player, profile));
+        }
+    }
+
+    // A dropped bundle or shulker box that is destroyed spills its contents as new, unmarked items.
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onDamage(EntityDamageEvent event) {
+        if (event.getEntity() instanceof Item item && active() && markOn(item) != null
+                && event.getCause() != EntityDamageEvent.DamageCause.VOID && holdsItems(item.getItemStack())) {
+            event.setCancelled(true);
+        }
+    }
+
+    private static boolean holdsItems(ItemStack stack) {
+        return stack.getItemMeta() instanceof BundleMeta bundle && bundle.hasItems()
+                || stack.getItemMeta() instanceof BlockStateMeta block && block.hasBlockState()
+                && block.getBlockState() instanceof Container container && !container.getSnapshotInventory().isEmpty();
     }
 
     // a merged stack keeps one mark, which would launder the other half
@@ -152,6 +218,9 @@ public final class ForeignItemListener implements Listener {
     // a player without a profile still marks what they drop, as nobody else's
     private String markOf(Player player) {
         UUID active = plugin.profiles().loadedActiveProfileId(player.getUniqueId());
+        if (active == null) {
+            active = quitting.get(player.getUniqueId());
+        }
         return (active != null ? active : player.getUniqueId()).toString();
     }
 
