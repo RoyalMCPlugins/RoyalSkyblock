@@ -17,6 +17,7 @@ import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.message.ReasonException;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
@@ -92,11 +93,15 @@ public final class ProfileManager {
         }
     }
 
+    // outcomes of tracked saves on their way to the main thread; the caller may be holding items back for one
+    private final ReloadSafeTasks answers;
+
     public ProfileManager(RoyalSkyblockPlugin plugin, Storage storage, PlayerStateService state) {
         this.plugin = plugin;
         this.storage = storage;
         this.state = state;
         this.forfeits = new CoopForfeits(plugin, storage, this);
+        this.answers = new ReloadSafeTasks(plugin);
     }
 
     public @Nullable Profile getProfile(UUID id) {
@@ -981,16 +986,25 @@ public final class ProfileManager {
         write.whenComplete((ok, error) -> {
             boolean result = error == null && Boolean.TRUE.equals(ok);
             Runnable finish = () -> waiting.forEach(w -> w.complete(result));
-            if (Bukkit.isPrimaryThread() || !plugin.isEnabled()) {
+            if (Bukkit.isPrimaryThread()) {
                 finish.run();
-                return;
-            }
-            try {
-                Bukkit.getScheduler().runTask(plugin, finish);
-            } catch (org.bukkit.plugin.IllegalPluginAccessException disabling) {
-                finish.run();
+            } else {
+                answers.next(finish);
             }
         });
+    }
+
+    /** Hands out the save answers a reload cancelled. From createTasks(). */
+    public void resumeAnswers() {
+        answers.resume();
+    }
+
+    /**
+     * Hands out the save answers no tick will deliver any more. Plugin disable, main thread, once the database
+     * thread has finished.
+     */
+    public void finishAnswers() {
+        answers.close();
     }
 
     private Profile createDefaultProfile(Player player) {

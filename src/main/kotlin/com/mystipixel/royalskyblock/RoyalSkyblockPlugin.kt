@@ -426,6 +426,11 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     override fun createTasks() {
         val upgrades = upgradeManager ?: return // enable aborted (storage failure); nothing to tick
 
+        // one-off jobs the reload cancelled half-way
+        profileManager?.resumeAnswers()
+        levelService?.resumeScans()
+        islandScanner?.resumeCatchups()
+
         server.scheduler.runTaskTimer(this, Runnable { upgrades.tick() }, 40L, 20L)
         // keeps this server's player and island claims alive for the other servers on a shared database
         if (storage is SqlStorage) {
@@ -653,6 +658,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             }
         }
         dbExecutor = null
+        // the writes above are done, but the tick that would hand out their outcome never comes
+        profileManager?.finishAnswers()
         (storage as? SqlStorage)?.let { releaseIslandClaims(it, "at shutdown") }
 
         worldService?.shutdown()
