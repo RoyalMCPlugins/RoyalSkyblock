@@ -7,6 +7,7 @@ import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
+import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.junit.jupiter.api.AfterEach;
@@ -631,6 +632,36 @@ class SqlStorageSharedTest {
         assertEquals(1, a.getExpiredForfeits(500).size());
         assertTrue(a.removeForfeit(coop, gone));
         assertFalse(b.removeForfeit(coop, gone), "only one server removes it");
+    }
+
+    @Test
+    void notesAreStoredWithTheInventoryAndSharedBetweenServers() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID profile = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        byte[] items = {1, 2};
+        assertTrue(a.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f,
+                java.util.Map.of("test:one", "x y", "test:two", "2"))));
+        assertEquals(java.util.Map.of("test:one", "x y", "test:two", "2"), b.getProfileData(profile, player).notes());
+
+        assertTrue(b.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f)));
+        assertEquals(java.util.Map.of(), a.getProfileData(profile, player).notes());
+    }
+
+    @Test
+    void rowsFromBeforeNotesKeepTheirInventory() throws Exception {
+        UUID profile = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        open("a").saveProfileData(profile, player, new ProfileData(new byte[]{7}, null, 3, 0f, 20, 20, 5f));
+        try (Connection c = raw(); Statement st = c.createStatement()) {
+            st.executeUpdate("ALTER TABLE profile_data DROP COLUMN notes");
+            st.executeUpdate("UPDATE rsb_schema_version SET version = 5 WHERE id = 1");
+        }
+        ProfileData row = open("b").getProfileData(profile, player);
+        assertEquals(7, row.inventory()[0]);
+        assertEquals(java.util.Map.of(), row.notes());
+        assertEquals(SqlStorage.SCHEMA_VERSION, schemaVersion());
     }
 
     @Test

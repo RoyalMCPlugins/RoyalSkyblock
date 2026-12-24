@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.ProfileNotes;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.willfp.eco.core.config.Configs;
 import com.willfp.eco.core.config.interfaces.Config;
@@ -575,7 +576,8 @@ public final class EcoStorage implements Storage {
         }
         return new ProfileData(decode(row.getStringOrNull("inventory")), decode(row.getStringOrNull("ender-chest")),
                 row.getInt("exp-level"), (float) row.getDouble("exp-progress"), row.getDouble("health"),
-                row.getInt("food"), (float) row.getDouble("saturation"));
+                row.getInt("food"), (float) row.getDouble("saturation"),
+                ProfileNotes.decode(row.getStringOrNull("notes")));
     }
 
     @Override
@@ -590,6 +592,7 @@ public final class EcoStorage implements Storage {
         row.set("health", data.health());
         row.set("food", data.food());
         row.set("saturation", (double) data.saturation());
+        row.set("notes", ProfileNotes.encode(data.notes()));
         write(profileDataUuid(profileId, playerUuid), profileDataKey, row);
         return true;
     }

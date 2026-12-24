@@ -35,6 +35,14 @@ class RoyalSkyblockApiTest {
     }
 
     @Test
+    void profileNotesKeepTheirReflectionSignatures() throws Exception {
+        Class<?> api = Class.forName("com.mystipixel.royalskyblock.api.RoyalSkyblockApi");
+        assertEquals(boolean.class,
+                api.getMethod("setProfileNote", UUID.class, String.class, String.class).getReturnType());
+        assertEquals(String.class, api.getMethod("profileNote", UUID.class, String.class).getReturnType());
+    }
+
+    @Test
     void profileEventsKeepTheirGetters() throws Exception {
         assertEquals(org.bukkit.entity.Player.class, ProfileSwitchEvent.class.getMethod("getPlayer").getReturnType());
         assertEquals(UUID.class, ProfileSwitchEvent.class.getMethod("getTo").getReturnType());

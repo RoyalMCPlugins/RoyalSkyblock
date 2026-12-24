@@ -246,6 +246,12 @@ completes on the main thread with true once a row holding the player's state as 
 written, and false when the write failed or there was nothing to save. Use it when something is held
 back until the save is in the store, such as trade escrow.
 
+`setProfileNote(UUID player, String key, String value)` keeps a small value with the player's active profile, in
+the same database row as its inventory, and `profileNote(UUID player, String key)` reads it back once the profile
+is loaded (from `ProfileSwitchEvent` on). The two are always written together, so after a crash the note tells
+which of your changes the stored inventory already holds. Set it on the main thread, in the same tick as the items
+it is about; it saves nothing by itself. Use your plugin's name in the key.
+
 `hasIslandRights(UUID player, String worldName)` answers whether the player may act as a member in that
 world right now: true outside island worlds, on the island of their active profile when their role may
 build, and for `royalskyblock.bypass`. A coop member who is on another of their profiles is a visitor on

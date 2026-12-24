@@ -9,6 +9,7 @@ import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.ProfileNotes;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 
 import java.io.File;
@@ -284,19 +285,22 @@ public final class SqliteMigration {
     }
 
     private int copyProfileData(Connection c) throws SQLException {
-        if (columnsOf(c, "profile_data").isEmpty()) {
+        var columns = columnsOf(c, "profile_data");
+        if (columns.isEmpty()) {
             return 0;
         }
+        boolean notes = columns.contains("notes");         // a store last opened by an older version has none
         int count = 0;
         try (Statement s = c.createStatement();
              ResultSet rs = s.executeQuery("SELECT profile_id, player_uuid, inventory, ender_chest, "
-                     + "exp_level, exp_progress, health, food, saturation FROM profile_data")) {
+                     + "exp_level, exp_progress, health, food, saturation" + (notes ? ", notes" : "") + " FROM profile_data")) {
             while (rs.next()) {
                 UUID profileId = UUID.fromString(rs.getString("profile_id"));
                 UUID player = UUID.fromString(rs.getString("player_uuid"));
                 ProfileData data = new ProfileData(rs.getBytes("inventory"), rs.getBytes("ender_chest"),
                         rs.getInt("exp_level"), rs.getFloat("exp_progress"), rs.getDouble("health"),
-                        rs.getInt("food"), rs.getFloat("saturation"));
+                        rs.getInt("food"), rs.getFloat("saturation"),
+                        notes ? ProfileNotes.decode(rs.getString("notes")) : java.util.Map.of());
                 target.saveProfileData(profileId, player, data);
                 verifyProfileData(profileId, player, data);
                 count++;
@@ -316,7 +320,8 @@ public final class SqliteMigration {
                 || !java.util.Arrays.equals(got.enderChest(), expected.enderChest())
                 || got.expLevel() != expected.expLevel()
                 || got.health() != expected.health()
-                || got.food() != expected.food()) {
+                || got.food() != expected.food()
+                || !got.notes().equals(expected.notes())) {
             problems.add("saved state " + profileId + "/" + player + " read back different from the source");
         }
     }
