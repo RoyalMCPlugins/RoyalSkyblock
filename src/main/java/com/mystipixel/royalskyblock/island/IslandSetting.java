@@ -19,7 +19,13 @@ public enum IslandSetting {
     MOB_SPAWNS("mob-spawns", true),
 
     /** Whether visitors may use doors, buttons, levers and workbenches. No effect in {@code visitor-mode: strict}. */
-    VISITOR_USE("visitor-use", true);
+    VISITOR_USE("visitor-use", true),
+
+    /** Whether visitors may pick up items. See {@code ProfileManager.guestMayTake} for who never can. */
+    VISITOR_PICKUP("visitor-pickup", false),
+
+    /** Whether visitors may milk, shear and feed the animals. Same exceptions as {@link #VISITOR_PICKUP}. */
+    VISITOR_ANIMALS("visitor-animals", false);
 
     private final String key;
     private final boolean defaultEnabled;

@@ -103,7 +103,8 @@ island:
   # What a visitor may do on someone else's island (coop members are not restricted).
   #   read-only  Walk around, open doors, press buttons, sit in boats. Cannot take
   #              or change anything (containers, item frames, armour stands,
-  #              animals, dropped items, crops). Default.
+  #              animals, dropped items, crops). Default. An island owner can let
+  #              visitors pick up items or use the animals in /is settings.
   #   strict     Every interaction is refused, including doors.
   #
   # Either way a visitor cannot break, place, or use buckets.

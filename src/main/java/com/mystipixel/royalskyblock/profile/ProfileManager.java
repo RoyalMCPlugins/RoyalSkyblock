@@ -1330,6 +1330,20 @@ public final class ProfileManager {
                 plugin.conf().getBoolean("island.trust.needs-member-online", true));
     }
 
+    /**
+     * Whether a visitor's own profile allows them to take things from this island, once its owner lets visitors:
+     * never from or to an Ironman profile, and never a member who is on another of their profiles. From memory only.
+     */
+    public boolean guestMayTake(Player visitor, Island island) {
+        UUID active = loadedActiveProfileId(visitor.getUniqueId());
+        return active != null && guestMayTake(cachedProfile(island.profileId()), cachedProfile(active),
+                visitor.getUniqueId());
+    }
+
+    static boolean guestMayTake(@Nullable Profile host, @Nullable Profile own, UUID visitor) {
+        return trustedBuilder(host, own, visitor, true, false);
+    }
+
     static boolean trustedBuilder(@Nullable Profile host, @Nullable Profile own, UUID player, boolean memberHere,
                                   boolean needsMember) {
         return host != null && own != null
