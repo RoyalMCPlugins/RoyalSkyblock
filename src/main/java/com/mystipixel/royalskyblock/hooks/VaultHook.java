@@ -15,6 +15,7 @@ public final class VaultHook {
 
     private final Plugin plugin;
     private final VaultEconomy economy;
+    private volatile boolean seen;
     private volatile boolean perProfile;
 
     public VaultHook(Plugin plugin) {
@@ -23,7 +24,20 @@ public final class VaultHook {
     }
 
     public boolean isReady() {
-        return economy.isReady();
+        if (!economy.isReady()) {
+            return false;
+        }
+        perProfile = Provider.dependsOnEco(plugin);
+        seen = true;
+        return true;
+    }
+
+    /**
+     * Whether there are purses per profile that can't be reached now: their economy went away, or EcoBits is
+     * installed and has not registered. What is in them must stay owed, not count as nothing.
+     */
+    public boolean pursesUnreachable() {
+        return !isReady() && (seen ? perProfile : plugin.getServer().getPluginManager().getPlugin("EcoBits") != null);
     }
 
     /**
@@ -33,31 +47,26 @@ public final class VaultHook {
      * economy known when there is none now, as {@link #deposit} still pays into that one at shutdown.
      */
     public boolean perProfile() {
-        if (economy.isReady()) {
-            perProfile = Provider.dependsOnEco(plugin);
-        }
+        isReady();
         return perProfile;
     }
 
     public double balance(OfflinePlayer player) {
-        return economy.isReady() ? economy.balance(player) : 0;
+        return isReady() ? economy.balance(player) : 0;
     }
 
     public boolean has(OfflinePlayer player, double amount) {
-        return economy.isReady() && economy.has(player, amount);
+        return isReady() && economy.has(player, amount);
     }
 
     public boolean withdraw(OfflinePlayer player, double amount) {
-        return economy.isReady() && economy.withdraw(player, amount);
+        return isReady() && economy.withdraw(player, amount);
     }
 
     /** Whether the economy accepted it; one with a balance cap refuses past the cap. */
     public boolean deposit(OfflinePlayer player, double amount) {
-        try {
-            return economy.deposit(player, amount);
-        } catch (IllegalStateException noEconomy) {
-            return false;   // there has never been one
-        }
+        // without one now it goes to the last one known, which at shutdown may be disabled before this plugin
+        return (isReady() || seen) && economy.deposit(player, amount);
     }
 
     // the only reference to a Vault class, loaded once Vault is known to be there

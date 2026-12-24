@@ -355,7 +355,10 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             } else {
                 worldBackendReady = true
             }
-            printStatusPanel() // once ASP status is known, print the boot summary
+            // the boot summary, once ASP status is known and every plugin has enabled (a later one may bring the economy)
+            if (isEnabled) {
+                server.scheduler.runTask(this, Runnable { printStatusPanel() })
+            }
         }
 
         registerCommands()
