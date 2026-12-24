@@ -6,7 +6,8 @@ import java.util.UUID;
 
 /**
  * Where coins spent on this plugin's purchases are reported (EconGuard when installed). Called after the
- * economy took or returned them; {@code incoming} is true for a refund.
+ * economy took or returned them, so it must not throw. {@code incoming} is true for a refund, and
+ * {@code balanceAfter} is NaN when unknown.
  */
 @FunctionalInterface
 public interface CoinReport {

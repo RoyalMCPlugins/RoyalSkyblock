@@ -1,22 +1,26 @@
 package com.mystipixel.royalskyblock.currency;
 
-import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
+import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -35,13 +39,13 @@ class CurrencyReportTest {
         YamlConfiguration config = new YamlConfiguration();
         config.set("currencies.coins.type", "vault");
         config.set("currencies.gems.type", "command");
-        RoyalSkyblockPlugin plugin = mock(RoyalSkyblockPlugin.class);
-        when(plugin.conf()).thenReturn(config);
-        when(plugin.vault()).thenReturn(vault);
+        config.set("currencies.gems.take-command", "gems take %player% %amount%");
+        config.set("currencies.gems.give-command", "gems give %player% %amount%");
         when(player.getUniqueId()).thenReturn(UUID.randomUUID());
         when(player.getName()).thenReturn("Alex");
+        when(vault.isReady()).thenReturn(true);
         when(vault.balance(player)).thenReturn(1200.0);
-        currency = new CurrencyService(plugin);
+        currency = new CurrencyService(() -> config, vault, Logger.getLogger("CurrencyReportTest"));
         currency.setReport((id, name, action, amount, after, incoming, item) ->
                 reports.add(name + " " + action + " " + amount + " " + after + " " + incoming + " " + item));
     }
@@ -69,9 +73,24 @@ class CurrencyReportTest {
     void leavesOutFreePurchasesAndOtherCurrencies() {
         assertTrue(currency.charge(player, new Cost("coins", 0), "upgrade-skip", "size tier 2"));
         currency.refund(player, new Cost("coins", 0), "upgrade-skip", "size tier 2");
-        currency.charge(player, new Cost("gems", 5), "upgrade", "size tier 2");
-        currency.refund(player, new Cost("gems", 5), "upgrade", "size tier 2");
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            assertTrue(currency.charge(player, new Cost("gems", 5), "upgrade", "size tier 2"));
+            currency.refund(player, new Cost("gems", 5), "upgrade", "size tier 2");
+            bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq("gems take Alex 5")));
+            bukkit.verify(() -> Bukkit.dispatchCommand(any(), eq("gems give Alex 5")));
+        }
         assertEquals(List.of(), reports);
+    }
+
+    @Test
+    void anUnreadableBalanceNeverStopsThePurchase() {
+        when(vault.withdraw(player, 5000)).thenReturn(true);
+        when(vault.deposit(player, 5000)).thenReturn(true);
+        when(vault.balance(player)).thenThrow(new IllegalStateException("economy database is down"));
+        assertTrue(currency.charge(player, COINS, "upgrade", "size tier 2"));
+        currency.refund(player, COINS, "upgrade", "size tier 2");
+        assertEquals(List.of("Alex upgrade 5000.0 NaN false size tier 2",
+                "Alex upgrade-refund 5000.0 NaN true size tier 2"), reports);
     }
 
     @Test
