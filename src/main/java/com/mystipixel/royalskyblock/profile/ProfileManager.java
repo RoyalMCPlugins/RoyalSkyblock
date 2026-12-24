@@ -1255,16 +1255,20 @@ public final class ProfileManager {
 
     /**
      * Whether someone who isn't on the roster may build here because the island trusts them. Never on an Ironman
-     * island or while they play an Ironman profile (either would be outside help), and by default only while a
+     * island or an Ironman profile (either would be outside help), only on the profile they were on when they were
+     * trusted, and by default only while a
      * member is on this server playing the island's profile. From memory only.
      */
     public boolean trustedBuilder(Player player, Island island) {
-        if (!island.isTrusted(player.getUniqueId()) || !plugin.conf().getBoolean("island.trust.enabled", true)) {
+        UUID trustedOn = island.trustedProfile(player.getUniqueId());
+        if (trustedOn == null || !plugin.conf().getBoolean("island.trust.enabled", true)) {
             return false;
         }
         Profile host = cachedProfile(island.profileId());
-        UUID active = loadedActiveProfileId(player.getUniqueId());
-        Profile own = active == null ? null : cachedProfile(active);
+        if (!trustedOn.equals(loadedActiveProfileId(player.getUniqueId()))) {
+            return false;
+        }
+        Profile own = cachedProfile(trustedOn);
         boolean memberHere = host != null && host.members().stream()
                 .anyMatch(member -> host.id().equals(loadedActiveProfileId(member.uuid())));
         return trustedBuilder(host, own, player.getUniqueId(), memberHere,
@@ -1633,6 +1637,11 @@ public final class ProfileManager {
             case ALREADY, ADDED -> profile.putMember(joining);
         }
         storage.removeCoopPayout(target.getUniqueId(), profile.id());
+        if (island != null && island.removeGuest(target.getUniqueId())) {
+            // or an old trust would give a former member their rights back after they leave
+            plugin.islands().writeIsland(island,
+                    () -> storage.updateIslandGuest(island.id(), target.getUniqueId(), null));
+        }
         try {
             if (storage.removeForfeit(profile.id(), target.getUniqueId())) {
                 plugin.messages().send(target, "coop.claim.back");   // not claimed yet: it is all theirs again

@@ -56,7 +56,7 @@ slots:
       pitch: 1.2
 
 # How each island setting looks. The toggles fill the 0 slots in a fixed order:
-# visitors-allowed, listed, visitor-use, mob-spawns.
+# visitors-allowed, listed, mob-spawns, visitor-use.
 settings:
   visitors-allowed:
     icon: oak_door

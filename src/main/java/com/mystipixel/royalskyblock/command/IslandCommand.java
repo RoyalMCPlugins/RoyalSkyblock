@@ -555,7 +555,13 @@ public final class IslandCommand {
             plugin.messages().send(sender, "island.guests.trust-ironman");
             return;
         }
-        if (ban ? island.isBanned(id) : island.isTrusted(id)) {
+        UUID trustedOn = ban ? null : plugin.profiles().peekActiveProfileId(id);
+        if (!ban && trustedOn == null) {
+            plugin.messages().send(sender, "island.guests.unknown-player", "player", name);
+            return;
+        }
+        // trusting again moves the trust to the profile they are on now
+        if (ban ? island.isBanned(id) : java.util.Objects.equals(island.trustedProfile(id), trustedOn)) {
             plugin.messages().send(sender, ban ? "island.guests.already-banned" : "island.guests.already-trusted",
                     "player", name);
             return;
@@ -564,7 +570,7 @@ public final class IslandCommand {
             plugin.messages().send(sender, "island.guests.list-full", "max", String.valueOf(MAX_GUESTS));
             return;
         }
-        Island.Guest guest = new Island.Guest(id, name, status);
+        Island.Guest guest = new Island.Guest(id, name, status, trustedOn);
         island.setGuest(guest);
         plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandGuest(island.id(), id, guest));
         plugin.messages().send(sender, ban ? "island.guests.banned" : "island.guests.trusted", "player", name);

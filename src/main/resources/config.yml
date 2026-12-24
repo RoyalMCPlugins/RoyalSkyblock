@@ -116,8 +116,8 @@ island:
     members-need-active-profile: true
 
   # Players an island owner trusts with /is trust. They may build and use containers there, without
-  # joining the coop. It never works on an Ironman island or while the trusted player is on an Ironman
-  # profile.
+  # joining the coop. It never works on an Ironman island or on an Ironman profile, and it only
+  # counts on the profile the player was on when they were trusted.
   trust:
     enabled: true
     # Only while a member of the island is on this server and playing it. false = at any time.

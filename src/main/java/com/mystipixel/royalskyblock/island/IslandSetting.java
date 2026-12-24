@@ -3,7 +3,8 @@ package com.mystipixel.royalskyblock.island;
 import java.util.Locale;
 
 /**
- * A per-island toggle; new ones appear in the settings menu automatically. Each has a stable,
+ * A per-island toggle; new ones appear in the settings menu automatically, in this order, so add them at the end
+ * (a customised menu may have no slot left). Each has a stable,
  * persisted {@link #key()} and a default; its icon, name and description are in gui/island/settings.yml.
  */
 public enum IslandSetting {
@@ -14,11 +15,11 @@ public enum IslandSetting {
     /** Whether this island appears in the public Visit browser. */
     LISTED("listed", true),
 
-    /** Whether visitors may use doors, buttons, levers and workbenches. No effect in {@code visitor-mode: strict}. */
-    VISITOR_USE("visitor-use", true),
-
     /** Whether RoyalSkyblock spawns night mobs on this island (see island-mobs in config.yml). */
-    MOB_SPAWNS("mob-spawns", true);
+    MOB_SPAWNS("mob-spawns", true),
+
+    /** Whether visitors may use doors, buttons, levers and workbenches. No effect in {@code visitor-mode: strict}. */
+    VISITOR_USE("visitor-use", true);
 
     private final String key;
     private final boolean defaultEnabled;

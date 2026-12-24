@@ -267,13 +267,28 @@ public final class IslandManager {
         if (db == null) {
             return;
         }
+        Map<UUID, Integer> editsBefore = new HashMap<>();
+        for (UUID id : changed) {
+            Island cached = byId.get(id);
+            if (cached != null) {
+                editsBefore.put(id, cached.edits());
+            }
+        }
         db.submit("reload islands", () -> {
             Map<UUID, Island> fresh = new HashMap<>();
             for (UUID id : changed) {
                 fresh.put(id, storage.getIsland(id));
             }
             return fresh;
-        }).thenAcceptAsync(fresh -> fresh.forEach(this::refresh), db.mainThread());
+        }).thenAcceptAsync(fresh -> fresh.forEach((id, island) -> {
+            Island cached = byId.get(id);
+            Integer before = editsBefore.get(id);
+            if (cached != null && before != null && before != cached.edits()) {
+                reload(Set.of(id));   // changed here since the read, which may not have that change yet
+            } else {
+                refresh(id, island);
+            }
+        }), db.mainThread());
     }
 
     // main thread; fresh is null when another server deleted the island
@@ -421,11 +436,12 @@ public final class IslandManager {
     private CompletableFuture<World> claimAndLoad(Island island) {
         UUID id = island.id();
         beginClaim(id);
+        int edits = island.edits();
         return claimHost(id, true)
-                .thenCompose(claim -> worlds.loadIsland(island.worldName()).thenCompose(world -> onMain(() -> {
-                    if (claim.fresh() != null) {
-                        island.copyFrom(claim.fresh());   // what the last host saved, not this server's old copy
-                    }
+                .thenCompose(claim -> worlds.loadIsland(island.worldName())
+                        .thenCompose(world -> onMain(() -> takeFresh(island, claim.fresh(), edits))
+                                .thenCompose(taken -> taken).thenApply(ignored -> world))
+                        .thenCompose(world -> onMain(() -> {
                     plugin.unloads().forget(island.worldName());
                     plugin.worldRules().applyGameRules(world);
                     fireCatchup(island, world, claim.unloadedAt());
@@ -433,6 +449,23 @@ public final class IslandManager {
                     return world;
                 })))
                 .whenComplete((world, error) -> endClaim(id, island.worldName(), error));
+    }
+
+    // Copies what the last host saved over this server's old copy. A row read before a change made here meanwhile
+    // (someone banned while the world was loading) would undo it, so it is read again. Main thread.
+    private CompletableFuture<Void> takeFresh(Island island, @Nullable Island fresh, int editsAtRead) {
+        DbExecutor db = plugin.db();
+        if (fresh == null || db == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        int edits = island.edits();
+        if (edits == editsAtRead) {
+            island.copyFrom(fresh);
+            return CompletableFuture.completedFuture(null);
+        }
+        return db.submit("read island " + island.id(), () -> storage.getIsland(island.id()))
+                .thenCompose(again -> onMain(() -> takeFresh(island, again, edits)))
+                .thenCompose(taken -> taken);
     }
 
     private record Claim(long unloadedAt, @Nullable Island fresh, @Nullable String hostedOn) {
@@ -516,6 +549,7 @@ public final class IslandManager {
      * change (a reload of a row read before a later local change would briefly undo that change).
      */
     public void writeIsland(Island island, java.util.function.LongSupplier update) {
+        island.edited();
         DbExecutor db = plugin.db();
         if (db == null) {
             update.getAsLong();

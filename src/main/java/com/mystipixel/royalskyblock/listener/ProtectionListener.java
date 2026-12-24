@@ -8,8 +8,11 @@ import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Enemy;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.Event;
@@ -26,6 +29,9 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryInteractEvent;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
@@ -205,6 +211,30 @@ public final class ProtectionListener implements Listener {
         if (event.getItem() != null) {
             event.setUseItemInHand(Event.Result.DENY);
         }
+    }
+
+    // a chest opened while they still had the right: trusted by a member who has left since, untrusted, or kicked
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onContainerClick(InventoryClickEvent event) {
+        refuseLostAccess(event);
+    }
+
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onContainerDrag(InventoryDragEvent event) {
+        refuseLostAccess(event);
+    }
+
+    private void refuseLostAccess(InventoryInteractEvent event) {
+        InventoryHolder holder = event.getView().getTopInventory().getHolder(false);
+        World world = holder instanceof Container container ? container.getWorld()
+                : holder instanceof DoubleChest chest ? chest.getWorld()
+                : holder instanceof Entity entity && !(holder instanceof Player) ? entity.getWorld() : null;
+        if (world == null || !(event.getWhoClicked() instanceof Player player) || canBuild(player, world)) {
+            return;
+        }
+        event.setCancelled(true);
+        plugin.getServer().getScheduler().runTask(plugin, () -> player.closeInventory());
+        deny(player);
     }
 
     private boolean holdsItems(Block block) {

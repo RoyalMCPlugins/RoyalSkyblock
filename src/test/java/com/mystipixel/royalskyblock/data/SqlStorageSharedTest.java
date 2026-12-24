@@ -553,16 +553,16 @@ class SqlStorageSharedTest {
         UUID banned = UUID.randomUUID();
         UUID trusted = UUID.randomUUID();
         assertFalse(a.getIsland(island.id()).isBanned(banned));
-        a.updateIslandGuest(island.id(), banned, new Island.Guest(banned, "Bad", Island.GuestStatus.BANNED));
-        b.updateIslandGuest(island.id(), trusted, new Island.Guest(trusted, ".Bed:rock", Island.GuestStatus.TRUSTED));
+        a.updateIslandGuest(island.id(), banned, new Island.Guest(banned, "Bad", Island.GuestStatus.BANNED, null));
+        b.updateIslandGuest(island.id(), trusted, new Island.Guest(trusted, ".Bed:rock", Island.GuestStatus.TRUSTED, island.profileId()));
         Island read = a.getIsland(island.id());
         assertTrue(read.isBanned(banned));
-        assertTrue(read.isTrusted(trusted));
-        assertFalse(read.isTrusted(banned));
+        assertEquals(island.profileId(), read.trustedProfile(trusted));
+        assertEquals(null, read.trustedProfile(banned));
         assertEquals(".Bed:rock", read.guests(Island.GuestStatus.TRUSTED).get(0).name());
         b.updateIslandGuest(island.id(), banned, null);
         assertFalse(a.getIsland(island.id()).isBanned(banned));
-        assertTrue(a.getIsland(island.id()).isTrusted(trusted));
+        assertEquals(island.profileId(), a.getIsland(island.id()).trustedProfile(trusted));
     }
 
     @Test

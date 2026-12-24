@@ -60,6 +60,13 @@ public final class ProfileListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         plugin.profiles().handleJoin(player);
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            // banned while offline; whoever routes the spawns
+            Island here = player.isOnline() ? plugin.islands().getIslandByWorld(player.getWorld()) : null;
+            if (here != null) {
+                plugin.islands().evacuateBanned(here);
+            }
+        });
 
         // Send players to spawn on join, except anyone who logged out on their own island. Deferred a tick so
         // it runs after the join teleport settles.
@@ -96,10 +103,11 @@ public final class ProfileListener implements Listener {
     // bedless/anchorless deaths respawn at the configured spawn; a bed or anchor is respected
     @EventHandler(priority = EventPriority.HIGH)
     public void onRespawn(PlayerRespawnEvent event) {
-        if (!plugin.conf().getBoolean("spawn.teleport-on-join", true)) {
+        Island bedIsland = plugin.islands().getIslandByWorld(event.getRespawnLocation().getWorld());
+        boolean banned = bedIsland != null && plugin.islands().isBanned(event.getPlayer(), bedIsland);
+        if (!banned && !plugin.conf().getBoolean("spawn.teleport-on-join", true)) {
             return; // spawn routing is handed off to another plugin
         }
-        Island bedIsland = plugin.islands().getIslandByWorld(event.getRespawnLocation().getWorld());
         boolean foreign = bedIsland != null && plugin.profiles().actingRole(event.getPlayer().getUniqueId(), bedIsland)
                 == IslandRole.VISITOR;   // the bed belongs to another of their profiles, or a coop they left
         if ((event.isBedSpawn() || event.isAnchorSpawn()) && !foreign) {

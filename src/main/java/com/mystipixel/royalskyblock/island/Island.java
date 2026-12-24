@@ -56,9 +56,15 @@ public final class Island {
     /** What an island remembers about someone who isn't on its roster. */
     public enum GuestStatus { BANNED, TRUSTED }
 
-    /** A banned or trusted player; the name is the one they had when they were added. */
-    public record Guest(UUID player, String name, GuestStatus status) {
+    /**
+     * A banned or trusted player; the name is the one they had when they were added. Trust is for the profile they
+     * were on then: on another of their own, items would cross between the two through this island.
+     */
+    public record Guest(UUID player, String name, GuestStatus status, @Nullable UUID profile) {
     }
+
+    // counts changes made on this server, so a row read before one is not copied over it
+    private volatile int edits;
 
     public Island(UUID id, UUID profileId, String worldName, long createdAt) {
         this.id = id;
@@ -258,9 +264,19 @@ public final class Island {
         return guest != null && guest.status() == GuestStatus.BANNED;
     }
 
-    public boolean isTrusted(UUID player) {
+    /** The profile a trusted player is trusted on, or null when the island doesn't trust them. */
+    public @Nullable UUID trustedProfile(UUID player) {
         Guest guest = guests.get(player);
-        return guest != null && guest.status() == GuestStatus.TRUSTED;
+        return guest != null && guest.status() == GuestStatus.TRUSTED ? guest.profile() : null;
+    }
+
+    int edits() {
+        return edits;
+    }
+
+    // main thread
+    void edited() {
+        edits++;
     }
 
     /** Everyone with this status, by name. */
@@ -274,11 +290,12 @@ public final class Island {
         guests.put(guest.player(), guest);
     }
 
-    public void removeGuest(UUID player) {
-        guests.remove(player);
+    /** False when the island had neither banned nor trusted them. */
+    public boolean removeGuest(UUID player) {
+        return guests.remove(player) != null;
     }
 
-    /** Serialize as {@code uuid:B:name,uuid:T:name} for the {@code guests} column. */
+    /** Serialize as {@code uuid:B::name,uuid:T:profile:name} for the {@code guests} column. */
     public String serializeGuests() {
         StringBuilder sb = new StringBuilder();
         for (Guest guest : guests.values()) {
@@ -286,6 +303,7 @@ public final class Island {
                 sb.append(',');
             }
             sb.append(guest.player()).append(':').append(guest.status() == GuestStatus.BANNED ? 'B' : 'T')
+                    .append(':').append(guest.profile() == null ? "" : guest.profile())
                     .append(':').append(guest.name().replace(',', '_'));
         }
         return sb.toString();
@@ -295,14 +313,15 @@ public final class Island {
         Map<UUID, Guest> read = new HashMap<>();
         if (serialized != null && !serialized.isBlank()) {
             for (String entry : serialized.split(",")) {
-                String[] parts = entry.split(":", 3);
-                if (parts.length < 3) {
+                String[] parts = entry.split(":", 4);
+                if (parts.length < 4) {
                     continue;
                 }
                 try {
                     UUID player = UUID.fromString(parts[0]);
-                    read.put(player, new Guest(player, parts[2],
-                            parts[1].equals("B") ? GuestStatus.BANNED : GuestStatus.TRUSTED));
+                    read.put(player, new Guest(player, parts[3],
+                            parts[1].equals("B") ? GuestStatus.BANNED : GuestStatus.TRUSTED,
+                            parts[2].isEmpty() ? null : UUID.fromString(parts[2])));
                 } catch (IllegalArgumentException ignored) {
                     // skip malformed
                 }
