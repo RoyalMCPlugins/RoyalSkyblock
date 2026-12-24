@@ -323,14 +323,15 @@ public final class UpgradeManager {
                     refreshPending(islandId);
                     return PurchaseResult.NOT_IN_PROGRESS;
                 }
-                finished(pu);
+                finished(pu, player.getUniqueId());
                 return PurchaseResult.COMPLETED;
             });
         });
     }
 
-    // main thread: an upgrade finished in the database; apply it to the cached island and tell its members
-    private void finished(PendingUpgrade pu) {
+    // main thread: an upgrade finished in the database; apply it to the cached island and tell its members, but not
+    // whoever skipped the wait: they get their own message
+    private void finished(PendingUpgrade pu, @Nullable UUID skippedBy) {
         pending.remove(pkey(pu.islandId(), pu.upgradeKey()));
         UpgradeDef def = get(pu.upgradeKey());
         Island island;
@@ -346,7 +347,7 @@ public final class UpgradeManager {
             return;
         }
         applyTier(island, def, pu.targetTier());
-        notifyMembers(island, def, pu.targetTier());
+        notifyMembers(island, def, pu.targetTier(), skippedBy);
     }
 
     /**
@@ -380,7 +381,7 @@ public final class UpgradeManager {
                         plugin.getLogger().warning("Could not finish elapsed upgrades: " + error.getMessage());
                         return;
                     }
-                    completed.forEach(this::finished);
+                    completed.forEach(done -> finished(done, null));
                 });
     }
 
@@ -432,13 +433,13 @@ public final class UpgradeManager {
         return value > 0 ? (int) value : null;
     }
 
-    private void notifyMembers(Island island, UpgradeDef def, int tier) {
+    private void notifyMembers(Island island, UpgradeDef def, int tier, @Nullable UUID except) {
         Profile profile = plugin.profiles().getProfile(island.profileId());
         if (profile == null) {
             return;
         }
         for (ProfileMember m : profile.members()) {
-            Player online = Bukkit.getPlayer(m.uuid());
+            Player online = m.uuid().equals(except) ? null : Bukkit.getPlayer(m.uuid());
             if (online != null) {
                 plugin.messages().send(online, "upgrade.completed", "upgrade", def.displayName(), "tier", String.valueOf(tier));
             }
