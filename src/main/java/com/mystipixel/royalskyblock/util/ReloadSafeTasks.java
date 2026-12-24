@@ -53,7 +53,7 @@ public final class ReloadSafeTasks {
 
     /** Runs {@code task} on the main thread next tick. After {@link #close} it runs at once on the calling thread. */
     public void next(Runnable task) {
-        add(new Job() {
+        Job job = new Job() {
             @Override
             void schedule() {
                 ticks.next(this::finish);
@@ -65,9 +65,10 @@ public final class ReloadSafeTasks {
                     runLogged(task);
                 }
             }
-        });
+        };
+        add(job);
         if (closed) {
-            finishAll();
+            job.finish();
         }
     }
 
@@ -115,10 +116,6 @@ public final class ReloadSafeTasks {
     /** Runs the {@link #next} jobs still waiting. Plugin disable, main thread. */
     public void close() {
         closed = true;
-        finishAll();
-    }
-
-    private void finishAll() {
         for (Job job : waiting) {
             job.finish();
         }

@@ -427,9 +427,10 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         val upgrades = upgradeManager ?: return // enable aborted (storage failure); nothing to tick
 
         // one-off jobs the reload cancelled half-way
-        profileManager?.resumeAnswers()
+        profileManager?.resumeSaves()
         levelService?.resumeScans()
         islandScanner?.resumeCatchups()
+        unloadService?.resumeUnloads()
 
         server.scheduler.runTaskTimer(this, Runnable { upgrades.tick() }, 40L, 20L)
         // keeps this server's player and island claims alive for the other servers on a shared database

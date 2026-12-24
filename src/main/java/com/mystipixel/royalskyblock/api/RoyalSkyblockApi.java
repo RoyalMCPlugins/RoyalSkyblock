@@ -44,7 +44,7 @@ public final class RoyalSkyblockApi {
             return false;
         }
         if (!Bukkit.isPrimaryThread()) {
-            Bukkit.getScheduler().runTask(plugin, () -> savePlayerNow(player));
+            plugin.profiles().onNextTick(() -> savePlayerNow(player));
             return true;
         }
         Player online = Bukkit.getPlayer(player);
@@ -68,12 +68,8 @@ public final class RoyalSkyblockApi {
         }
         if (!Bukkit.isPrimaryThread()) {
             CompletableFuture<Boolean> result = new CompletableFuture<>();
-            try {
-                Bukkit.getScheduler().runTask(plugin, () -> savePlayerNowAsync(player)
-                        .whenComplete((ok, error) -> result.complete(Boolean.TRUE.equals(ok))));
-            } catch (RuntimeException disabling) {
-                result.complete(false);
-            }
+            plugin.profiles().onNextTick(() -> savePlayerNowAsync(player)
+                    .whenComplete((ok, error) -> result.complete(Boolean.TRUE.equals(ok))));
             return result;
         }
         Player online = Bukkit.getPlayer(player);

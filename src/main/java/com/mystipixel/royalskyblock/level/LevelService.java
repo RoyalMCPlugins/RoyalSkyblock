@@ -146,6 +146,7 @@ public final class LevelService {
                 .orTimeout(SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .thenApplyAsync(snaps -> tally(snaps, cx, cz, r))  // heavy sum off the main thread
                 .thenAccept(totals -> runMain(() -> {             // model write and persist back on main
+                    scanning.remove(island.id());   // first, so a reward that fails can't leave the island locked
                     double level = config.levelFor(totals.points);
                     double before = island.level();
                     island.setLevel(level);
@@ -158,7 +159,6 @@ public final class LevelService {
                     int rewardLevel = island.rewardLevel();
                     plugin.islands().writeIsland(island,
                             () -> plugin.storage().updateIslandLevel(island.id(), level, rewardLevel));
-                    scanning.remove(island.id());
                     if (level != before) {
                         Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.IslandLevelChangeEvent(
                                 island.id(), island.profileId(), before, level));

@@ -862,13 +862,13 @@ public final class ProfileManager {
             if (waiting != null) {
                 waiting.forEach(w -> w.complete(saved));
             }
-            state.rows().forget(player.getUniqueId());
         } else {
             CompletableFuture<Boolean> saved = active != null
                     ? state.saveQueued(player, active) : CompletableFuture.completedFuture(false);
             report(saved, waiting == null ? List.of() : waiting);
-            state.rows().forgetQueued(player.getUniqueId());
         }
+        // behind whatever is still queued: a switch just before may not have written the profile it left yet
+        state.rows().forgetQueued(player.getUniqueId());
         saveRequests.forget(player.getUniqueId());
         toldRemoved.remove(player.getUniqueId());
         toldWaiting.remove(player.getUniqueId());
@@ -950,18 +950,7 @@ public final class ProfileManager {
                 if (written != null) {
                     saveWaiters.computeIfAbsent(uuid, k -> new java.util.ArrayList<>()).add(written);
                 }
-                long ticks = Math.max(1L, (saveRequests.remainingMillis(uuid, now) + 49L) / 50L);
-                Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                    if (saveRequests.due(uuid, System.currentTimeMillis())) {
-                        Player online = Bukkit.getPlayer(uuid);
-                        List<CompletableFuture<Boolean>> waiting = saveWaiters.remove(uuid);
-                        if (online != null) {
-                            report(autosaveTracked(online), waiting == null ? List.of() : waiting);
-                        } else if (waiting != null) {
-                            waiting.forEach(w -> w.complete(false));
-                        }
-                    }
-                }, ticks);
+                scheduleDeferredSave(uuid);
             }
             case COALESCED -> {
                 if (written != null) {
@@ -970,6 +959,22 @@ public final class ProfileManager {
             }
         }
         return true;
+    }
+
+    // scheduled twice it still saves once: due() is true for the first only
+    private void scheduleDeferredSave(UUID uuid) {
+        long ticks = Math.max(1L, (saveRequests.remainingMillis(uuid, System.currentTimeMillis()) + 49L) / 50L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (saveRequests.due(uuid, System.currentTimeMillis())) {
+                Player online = Bukkit.getPlayer(uuid);
+                List<CompletableFuture<Boolean>> waiting = saveWaiters.remove(uuid);
+                if (online != null) {
+                    report(autosaveTracked(online), waiting == null ? List.of() : waiting);
+                } else if (waiting != null) {
+                    waiting.forEach(w -> w.complete(false));
+                }
+            }
+        }, ticks);
     }
 
     // As autosave, with the outcome of the row write: false too when nothing could be saved.
@@ -994,9 +999,15 @@ public final class ProfileManager {
         });
     }
 
-    /** Hands out the save answers a reload cancelled. From createTasks(). */
-    public void resumeAnswers() {
+    /** Goes on with the folded saves and the save answers a reload cancelled. From createTasks(). */
+    public void resumeSaves() {
         answers.resume();
+        saveRequests.deferred().forEach(this::scheduleDeferredSave);
+    }
+
+    /** Runs a save request that came in off the main thread; at disable if no tick comes before that. */
+    public void onNextTick(Runnable request) {
+        answers.next(request);
     }
 
     /**
@@ -1004,6 +1015,7 @@ public final class ProfileManager {
      * thread has finished.
      */
     public void finishAnswers() {
+        state.rows().abandonQueued();
         answers.close();
     }
 

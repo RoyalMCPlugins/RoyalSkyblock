@@ -158,8 +158,7 @@ class ProfileRowWriterTest {
 
         writer.saveLater(PROFILE, PLAYER, stale);
         writer.saveNow(PROFILE, PLAYER, quit);
-        writer.forget(PLAYER);
-        assertEquals(0, writer.trackedRows());
+        writer.forgetQueued(PLAYER);
 
         writer.saveLater(PROFILE, PLAYER, nextSession);   // rejoined before the storage thread caught up
         background.runAll();
@@ -340,15 +339,11 @@ class ProfileRowWriterTest {
     }
 
     @Test
-    @DisplayName("a tracked save whose row is forgotten or deleted first reports false instead of hanging")
-    void forgottenOrDeletedRowReportsFalse() {
+    @DisplayName("a tracked save whose row is deleted first reports false instead of hanging")
+    void deletedRowReportsFalse() {
         Recorder storage = new Recorder();
         HeldExecutor background = new HeldExecutor();
         ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
-
-        var forgotten = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
-        writer.forget(PLAYER);
-        assertEquals(Boolean.FALSE, forgotten.getNow(null));
 
         var deleted = writer.saveLaterTracked(PROFILE, PLAYER, row(2));
         writer.deleteNow(PROFILE, PLAYER);
@@ -376,5 +371,30 @@ class ProfileRowWriterTest {
         assertTrue(!second.isDone());
         background.runAll();
         assertEquals(Boolean.TRUE, second.getNow(null));
+    }
+
+    @Test
+    @DisplayName("a stop right after a switch still writes the profile that was left")
+    void stopAfterSwitchKeepsTheOldProfile() {
+        HeldExecutor background = new HeldExecutor();
+        Recorder store = new Recorder();
+        ProfileRowWriter writer = new ProfileRowWriter(store.storage(), background);
+        ProfileData left = row(1);
+        ProfileData current = row(2);
+        writer.saveLater(OTHER_PROFILE, PLAYER, left);
+        writer.saveNow(PROFILE, PLAYER, current);
+        writer.forgetQueued(PLAYER);
+        background.runAll();
+        assertEquals(List.of(current, left), store.saved());
+        assertEquals(0, writer.trackedRows());
+    }
+
+    @Test
+    @DisplayName("a write the stopped storage thread never got to answers false")
+    void abandonedWriteAnswersFalse() {
+        ProfileRowWriter writer = new ProfileRowWriter(new Recorder().storage(), new HeldExecutor());
+        var answer = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        writer.abandonQueued();
+        assertEquals(false, answer.getNow(null));
     }
 }

@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.profile;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -38,6 +39,11 @@ final class SaveRequests {
     long remainingMillis(UUID player, long now) {
         Long last = lastSave.get(player);
         return last == null ? 0L : Math.max(0L, last + cooldownMillis - now);
+    }
+
+    // players whose folded save has not had its turn yet
+    List<UUID> deferred() {
+        return List.copyOf(pendingDueAt.keySet());
     }
 
     // The deferred save's turn. False if it was dropped meanwhile (the player quit).
