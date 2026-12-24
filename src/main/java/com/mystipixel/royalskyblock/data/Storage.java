@@ -75,6 +75,9 @@ public interface Storage {
     /** Sets one setting, keeping the others. */
     long updateIslandSetting(UUID id, String settingKey, boolean enabled);
 
+    /** Bans or trusts one player on the island, keeping the others; null removes them. */
+    long updateIslandGuest(UUID id, UUID player, Island.@Nullable Guest guest);
+
     boolean deleteIsland(UUID id);
 
     @Nullable Profile getProfile(UUID id);

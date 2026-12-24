@@ -14,6 +14,9 @@ public enum IslandSetting {
     /** Whether this island appears in the public Visit browser. */
     LISTED("listed", true),
 
+    /** Whether visitors may use doors, buttons, levers and workbenches. No effect in {@code visitor-mode: strict}. */
+    VISITOR_USE("visitor-use", true),
+
     /** Whether RoyalSkyblock spawns night mobs on this island (see island-mobs in config.yml). */
     MOB_SPAWNS("mob-spawns", true);
 

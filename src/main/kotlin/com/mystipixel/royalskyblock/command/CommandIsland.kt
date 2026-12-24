@@ -1,6 +1,8 @@
 package com.mystipixel.royalskyblock.command
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin
+import com.mystipixel.royalskyblock.island.Island
+import com.mystipixel.royalskyblock.island.Island.GuestStatus
 import com.mystipixel.royalskyblock.profile.Profile
 import com.willfp.eco.core.command.impl.PluginCommand
 import com.willfp.eco.core.command.impl.Subcommand
@@ -51,6 +53,18 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("setspawn") { s, _ -> handlers.handleSetSpawn(s, false) }
         leaf("setguestspawn") { s, _ -> handlers.handleSetSpawn(s, true) }
         leaf("kickall") { s, _ -> handlers.handleKickAll(s) }
+
+        // visitors of your own island
+        leaf("expel", complete = ::visitors) { s, a -> handlers.handleExpel(s, a) }
+        leaf("ban", complete = ::onlinePlayers) { s, a -> handlers.handleAddGuest(s, a, GuestStatus.BANNED) }
+        leaf("unban", complete = { s, a -> guests(s, a, GuestStatus.BANNED) }) { s, a ->
+            handlers.handleRemoveGuest(s, a, GuestStatus.BANNED)
+        }
+        leaf("trust", complete = ::onlinePlayers) { s, a -> handlers.handleAddGuest(s, a, GuestStatus.TRUSTED) }
+        leaf("untrust", complete = { s, a -> guests(s, a, GuestStatus.TRUSTED) }) { s, a ->
+            handlers.handleRemoveGuest(s, a, GuestStatus.TRUSTED)
+        }
+        leaf("guests") { s, _ -> handlers.handleGuests(s) }
 
         // actions taking a member of your own island
         leaf("invite", permission = "royalskyblock.invite", complete = ::onlinePlayers) { s, a ->
@@ -135,6 +149,22 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
             .filter { it.uuid() != player.uniqueId }
             .mapNotNull { it.name() })
     }
+
+    private fun ownIsland(sender: CommandSender): Island? {
+        val active = (sender as? Player)?.let { plugin.profiles().getActiveProfile(it) } ?: return null
+        return plugin.islands().peekIslandByProfile(active.id())
+    }
+
+    private fun visitors(sender: CommandSender, args: List<String>): List<String> {
+        val island = ownIsland(sender) ?: return emptyList()
+        val active = plugin.profiles().getActiveProfile(sender as Player) ?: return emptyList()
+        return firstArg(args, plugin.server.getWorld(island.worldName())?.players.orEmpty()
+            .filter { !active.isMember(it.uniqueId) && sender.canSee(it) }
+            .map { it.name })
+    }
+
+    private fun guests(sender: CommandSender, args: List<String>, status: GuestStatus): List<String> =
+        firstArg(args, ownIsland(sender)?.guests(status)?.map { it.name() }.orEmpty())
 
     private fun completeProfile(sender: CommandSender, args: List<String>): List<String> {
         if (args.size <= 1) {

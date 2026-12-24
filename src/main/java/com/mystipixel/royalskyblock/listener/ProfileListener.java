@@ -15,6 +15,7 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 
 /**
  * Loads a player's active-profile state when they join and saves it when they leave, so inventory,
@@ -77,6 +78,19 @@ public final class ProfileListener implements Listener {
         Island island = plugin.islands().getIslandByWorld(player.getWorld());
         return island != null && (player.hasPermission("royalskyblock.bypass")
                 || plugin.profiles().actingRole(player.getUniqueId(), island) != IslandRole.VISITOR);
+    }
+
+    // however they travel: /is visit, another plugin's /tpa, a portal
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void onTeleport(PlayerTeleportEvent event) {
+        if (event.getTo().getWorld() == event.getFrom().getWorld()) {
+            return;
+        }
+        Island island = plugin.islands().getIslandByWorld(event.getTo().getWorld());
+        if (island != null && plugin.islands().isBanned(event.getPlayer(), island)) {
+            event.setCancelled(true);
+            plugin.messages().send(event.getPlayer(), "island.guests.banned-you");
+        }
     }
 
     // bedless/anchorless deaths respawn at the configured spawn; a bed or anchor is respected

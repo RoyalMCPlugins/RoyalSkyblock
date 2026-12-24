@@ -56,4 +56,18 @@ class ActingRoleTest {
         assertEquals(IslandRole.VISITOR, ProfileManager.actingRole(coop, STRANGER, coop.id(), true));
         assertEquals(IslandRole.VISITOR, ProfileManager.actingRole(coop, STRANGER, coop.id(), false));
     }
+
+    @Test
+    void aTrustedPlayerBuildsOnlyWhereNothingCanCrossIntoIronman() {
+        Profile coop = coop();
+        Profile solo = new Profile(UUID.randomUUID(), STRANGER, "Pear", Gamemode.SOLO, 1L);
+        Profile ironman = new Profile(UUID.randomUUID(), STRANGER, "Plum", Gamemode.IRONMAN, 1L);
+        assertTrue(ProfileManager.trustedBuilder(coop, solo, STRANGER, true, true));
+        assertFalse(ProfileManager.trustedBuilder(coop, solo, STRANGER, false, true), "no member around");
+        assertTrue(ProfileManager.trustedBuilder(coop, solo, STRANGER, false, false));
+        assertFalse(ProfileManager.trustedBuilder(coop, ironman, STRANGER, true, true));
+        assertFalse(ProfileManager.trustedBuilder(ironman, solo, MEMBER, true, true), "an Ironman island");
+        assertFalse(ProfileManager.trustedBuilder(coop, null, STRANGER, true, true), "profile not loaded yet");
+        assertFalse(ProfileManager.trustedBuilder(coop, solo, MEMBER, true, true), "a member on another profile");
+    }
 }

@@ -115,6 +115,14 @@ island:
     # false = the old behaviour: anyone on the roster has member rights whatever profile they are on.
     members-need-active-profile: true
 
+  # Players an island owner trusts with /is trust. They may build and use containers there, without
+  # joining the coop. It never works on an Ironman island or while the trusted player is on an Ironman
+  # profile.
+  trust:
+    enabled: true
+    # Only while a member of the island is on this server and playing it. false = at any time.
+    needs-member-online: true
+
   # Max members on a fresh island (owner counts as one). Raised by island upgrades.
   starting-member-limit: 4
 

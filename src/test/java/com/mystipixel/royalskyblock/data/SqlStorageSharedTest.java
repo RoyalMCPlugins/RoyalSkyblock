@@ -546,6 +546,26 @@ class SqlStorageSharedTest {
     }
 
     @Test
+    void bansAndTrustFromTwoServersMerge() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        Island island = newIsland(a);
+        UUID banned = UUID.randomUUID();
+        UUID trusted = UUID.randomUUID();
+        assertFalse(a.getIsland(island.id()).isBanned(banned));
+        a.updateIslandGuest(island.id(), banned, new Island.Guest(banned, "Bad", Island.GuestStatus.BANNED));
+        b.updateIslandGuest(island.id(), trusted, new Island.Guest(trusted, ".Bed:rock", Island.GuestStatus.TRUSTED));
+        Island read = a.getIsland(island.id());
+        assertTrue(read.isBanned(banned));
+        assertTrue(read.isTrusted(trusted));
+        assertFalse(read.isTrusted(banned));
+        assertEquals(".Bed:rock", read.guests(Island.GuestStatus.TRUSTED).get(0).name());
+        b.updateIslandGuest(island.id(), banned, null);
+        assertFalse(a.getIsland(island.id()).isBanned(banned));
+        assertTrue(a.getIsland(island.id()).isTrusted(trusted));
+    }
+
+    @Test
     void renewAllReportsLostIslands() throws Exception {
         SqlStorage a = open("a", java.time.Duration.ofMillis(500));
         SqlStorage b = open("b", java.time.Duration.ofMillis(500));

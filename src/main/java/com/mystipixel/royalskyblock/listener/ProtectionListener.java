@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.listener;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.island.IslandSetting;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Material;
 import org.bukkit.Tag;
@@ -41,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Enforces who may alter an island. Each island is its own world, so protection is a per-world role
- * check. Non-island worlds are ignored, and {@code royalskyblock.bypass} skips every check. Coop members
+ * check, plus the island's own list of trusted players. Non-island worlds are ignored, and {@code royalskyblock.bypass} skips every check. Coop members
  * are not protected from each other; everything here is about visitors, including taking things
  * (entities, item frames, pickups, trampling) that never fire a block event.
  *
@@ -102,7 +103,8 @@ public final class ProtectionListener implements Listener {
             return true; // orphaned island, don't trap anyone
         }
         // a coop member on another of their profiles is a visitor here, or items would cross between profiles
-        return plugin.profiles().actingRole(player.getUniqueId(), island).canBuild();
+        return plugin.profiles().actingRole(player.getUniqueId(), island).canBuild()
+                || plugin.profiles().trustedBuilder(player, island);
     }
 
     // Members may only edit inside the island's radius: the visible border is client-side and can be
@@ -123,6 +125,11 @@ public final class ProtectionListener implements Listener {
         int cz = paste != null ? paste.getInt("z", 0) : 0;
         int r = Math.max(1, island.radius());
         return Math.abs(block.getX() - cx) <= r && Math.abs(block.getZ() - cz) <= r;
+    }
+
+    private boolean mayUse(World world) {
+        Island island = plugin.islands().getIslandByWorld(world);
+        return !strictMode() && (island == null || island.isEnabled(IslandSetting.VISITOR_USE));
     }
 
     private boolean strictMode() {
@@ -187,7 +194,7 @@ public final class ProtectionListener implements Listener {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
             return;
         }
-        if (strictMode() || holdsItems(block) || TAKEABLE.contains(block.getType())
+        if (!mayUse(block.getWorld()) || holdsItems(block) || TAKEABLE.contains(block.getType())
                 || CHANGEABLE.contains(block.getType()) || Tag.ALL_SIGNS.isTagged(block.getType())) {
             event.setCancelled(true);
             deny(event.getPlayer());

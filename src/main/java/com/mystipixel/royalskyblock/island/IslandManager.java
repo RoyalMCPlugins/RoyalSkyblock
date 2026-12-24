@@ -296,6 +296,7 @@ public final class IslandManager {
         if (open && !cached.isEnabled(IslandSetting.VISITORS_ALLOWED)) {
             evacuateVisitors(cached, plugin.messages().raw("island.closed-to-visitors"));   // closed on another server
         }
+        evacuateBanned(cached);
         if (!profile.equals(fresh.profileId())) {
             profileToIsland.remove(profile, id);
             profileToIsland.put(fresh.profileId(), id);
@@ -849,6 +850,20 @@ public final class IslandManager {
     /** Move everyone in the named world to the configured spawn/hub. Main thread only. */
     public void evacuate(String worldName, String message) {
         evacuate(worldName, message, player -> true);
+    }
+
+    /** Whether the island keeps this player out. Roster members and staff with the bypass permission always may enter. */
+    public boolean isBanned(Player player, Island island) {
+        if (!island.isBanned(player.getUniqueId()) || player.hasPermission("royalskyblock.bypass")) {
+            return false;
+        }
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        return profile == null || !profile.isMember(player.getUniqueId());
+    }
+
+    /** Sends the players this island bans to spawn. */
+    public void evacuateBanned(Island island) {
+        evacuate(island.worldName(), plugin.messages().raw("island.guests.banned-you"), player -> isBanned(player, island));
     }
 
     /** Sends everyone who is not on the island's roster to spawn. Staff with the bypass permission stay. */

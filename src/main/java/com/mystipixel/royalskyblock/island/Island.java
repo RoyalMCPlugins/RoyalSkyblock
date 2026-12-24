@@ -50,6 +50,16 @@ public final class Island {
     // explicitly set setting overrides; unset settings use their default
     private final Map<String, Boolean> settings = new ConcurrentHashMap<>();
 
+    // players this island bans or trusts
+    private final Map<UUID, Guest> guests = new ConcurrentHashMap<>();
+
+    /** What an island remembers about someone who isn't on its roster. */
+    public enum GuestStatus { BANNED, TRUSTED }
+
+    /** A banned or trusted player; the name is the one they had when they were added. */
+    public record Guest(UUID player, String name, GuestStatus status) {
+    }
+
     public Island(UUID id, UUID profileId, String worldName, long createdAt) {
         this.id = id;
         this.profileId = profileId;
@@ -141,6 +151,7 @@ public final class Island {
         loadGuestHome(fresh.serializeGuestHome());
         loadUpgrades(fresh.serializeUpgrades());
         loadSettings(fresh.serializeSettings());
+        loadGuests(fresh.serializeGuests());
         this.version = fresh.version;
     }
 
@@ -240,6 +251,78 @@ public final class Island {
                 settings.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim().equals("1"));
             }
         }
+    }
+
+    public boolean isBanned(UUID player) {
+        Guest guest = guests.get(player);
+        return guest != null && guest.status() == GuestStatus.BANNED;
+    }
+
+    public boolean isTrusted(UUID player) {
+        Guest guest = guests.get(player);
+        return guest != null && guest.status() == GuestStatus.TRUSTED;
+    }
+
+    /** Everyone with this status, by name. */
+    public java.util.List<Guest> guests(GuestStatus status) {
+        return guests.values().stream().filter(guest -> guest.status() == status)
+                .sorted(java.util.Comparator.comparing(Guest::name, String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    /** Bans or trusts a player, replacing whichever they were. */
+    public void setGuest(Guest guest) {
+        guests.put(guest.player(), guest);
+    }
+
+    public void removeGuest(UUID player) {
+        guests.remove(player);
+    }
+
+    /** Serialize as {@code uuid:B:name,uuid:T:name} for the {@code guests} column. */
+    public String serializeGuests() {
+        StringBuilder sb = new StringBuilder();
+        for (Guest guest : guests.values()) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(guest.player()).append(':').append(guest.status() == GuestStatus.BANNED ? 'B' : 'T')
+                    .append(':').append(guest.name().replace(',', '_'));
+        }
+        return sb.toString();
+    }
+
+    public void loadGuests(@Nullable String serialized) {
+        Map<UUID, Guest> read = new HashMap<>();
+        if (serialized != null && !serialized.isBlank()) {
+            for (String entry : serialized.split(",")) {
+                String[] parts = entry.split(":", 3);
+                if (parts.length < 3) {
+                    continue;
+                }
+                try {
+                    UUID player = UUID.fromString(parts[0]);
+                    read.put(player, new Guest(player, parts[2],
+                            parts[1].equals("B") ? GuestStatus.BANNED : GuestStatus.TRUSTED));
+                } catch (IllegalArgumentException ignored) {
+                    // skip malformed
+                }
+            }
+        }
+        // never empty in between: protection reads this while another server's change is copied in
+        guests.keySet().retainAll(read.keySet());
+        guests.putAll(read);
+    }
+
+    /** A serialized guests value with one player set (null removes them) and the others kept. */
+    public static String withGuest(@Nullable String serialized, UUID player, @Nullable Guest guest) {
+        Island merged = new Island(new UUID(0, 0), new UUID(0, 0), "", 0);
+        merged.loadGuests(serialized);
+        if (guest == null) {
+            merged.removeGuest(player);
+        } else {
+            merged.setGuest(guest);
+        }
+        return merged.serializeGuests();
     }
 
     public void setHome(double x, double y, double z, float yaw, float pitch) {
