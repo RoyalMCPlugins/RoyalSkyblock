@@ -101,7 +101,8 @@ public final class ProtectionListener implements Listener {
         if (profile == null) {
             return true; // orphaned island, don't trap anyone
         }
-        return profile.roleOf(player.getUniqueId()).canBuild();
+        // a coop member on another of their profiles is a visitor here, or items would cross between profiles
+        return plugin.profiles().actingRole(player.getUniqueId(), island).canBuild();
     }
 
     // Members may only edit inside the island's radius: the visible border is client-side and can be

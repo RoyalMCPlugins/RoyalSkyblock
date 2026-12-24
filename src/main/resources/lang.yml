@@ -71,6 +71,10 @@ messages:
     deleted: "&aYour island has been deleted."
     failed: "&cCouldn't delete your island: &7%error%"
     evicted: "&eThe island you were on has been deleted."
+    # %error% in failed, when another plugin stopped the delete
+    errors:
+      plugin-busy: "Something on the island is still being saved: wait a moment, then try again."
+      plugin-refused: "%reason%"
 
   protection:
     cannot-build: "&cYou can't build on this island."
@@ -119,6 +123,9 @@ messages:
     delete-usage: "&cUsage: &e/is profile delete <name>"
     unknown-gamemode: "&cUnknown gamemode. Choose: &esolo&c, &ecoop&c, or &eironman&c."
     blocked-command: "&cThat command is disabled on your &e%gamemode% &cprofile."
+    blocked-feature: "&cThat is disabled on your &e%gamemode% &cprofile."
+    feature-loading: "&cA profile is still loading: try again in a moment."
+    blocked-feature-other: "&e%player% &cis on an &e%gamemode% &cprofile and can't take part."
     # %has_island% in line
     island-yes: "&ayes"
     island-no: "&cno"
@@ -144,6 +151,10 @@ messages:
       name-taken: "You already have a profile called %name%."
       storage: "Your profile data couldn't be read right now. Nothing was changed: try again in a minute."
       bank-busy: "A bank transaction is still running: wait a moment, then try again."
+      # another plugin is still saving something for the player (a trade, an outfit change)
+      plugin-busy: "Something of yours is still being saved: wait a moment, then try again."
+      # another plugin refused the switch and gave its own reason
+      plugin-refused: "%reason%"
 
   coop:
     payout-waiting-ironman: "&eYou have savings or items waiting from a coop you left. Ironman allows no outside help, so switch to another profile to collect them."

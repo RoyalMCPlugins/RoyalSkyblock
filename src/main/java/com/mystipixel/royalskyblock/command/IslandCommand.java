@@ -214,7 +214,9 @@ public final class IslandCommand {
             return;
         }
         plugin.messages().send(player, "delete.deleting");
-        plugin.islands().deleteIsland(island.id()).whenComplete((ignored, error) -> onMain(() -> {
+        plugin.islands().deleteIsland(island.id(),
+                com.mystipixel.royalskyblock.api.IslandPreDeleteEvent.Cause.ISLAND_DELETE, player.getUniqueId())
+                .whenComplete((ignored, error) -> onMain(() -> {
             if (error != null) {
                 plugin.messages().send(player, "delete.failed", "error", rootMessage(error));
             } else {

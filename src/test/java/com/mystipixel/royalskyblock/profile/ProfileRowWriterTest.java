@@ -57,7 +57,7 @@ class ProfileRowWriterTest {
                         case "saveProfileData" -> {
                             beforeSave.accept((ProfileData) args[2]);
                             calls.add(new Call("save", (UUID) args[0], (UUID) args[1], (ProfileData) args[2]));
-                            yield true;
+                            yield succeed;
                         }
                         case "deleteProfileData" -> {
                             calls.add(new Call("delete", (UUID) args[0], (UUID) args[1], null));
@@ -66,6 +66,9 @@ class ProfileRowWriterTest {
                         default -> throw new UnsupportedOperationException(method.getName());
                     });
         }
+
+        // when false, saveProfileData reports a failed write
+        boolean succeed = true;
 
         List<ProfileData> saved() {
             return calls.stream().filter(c -> c.op().equals("save")).map(Call::data).toList();
@@ -272,5 +275,106 @@ class ProfileRowWriterTest {
 
         assertEquals(List.of(nextSession), storage.saved());
         assertEquals(1, writer.trackedRows(), "the new session's row is still tracked");
+    }
+
+    @Test
+    @DisplayName("a tracked save reports true only once its row is written")
+    void trackedSaveCompletesAfterTheWrite() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+
+        var written = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        assertTrue(!written.isDone(), "not written yet");
+
+        background.runAll();
+        assertEquals(Boolean.TRUE, written.getNow(null));
+    }
+
+    @Test
+    @DisplayName("a tracked save superseded by a later one is answered by the later write")
+    void supersededTrackedSaveIsAnsweredByTheLaterWrite() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+        ProfileData later = row(2);
+
+        var first = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        var second = writer.saveLaterTracked(PROFILE, PLAYER, later);
+        background.runAll();
+
+        assertEquals(List.of(later), storage.saved());
+        assertEquals(Boolean.TRUE, first.getNow(null));
+        assertEquals(Boolean.TRUE, second.getNow(null));
+    }
+
+    @Test
+    @DisplayName("a tracked save overtaken by a save on the calling thread is answered by that save")
+    void trackedSaveAnsweredByAnImmediateSave() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+
+        var tracked = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        writer.saveNow(PROFILE, PLAYER, row(2));
+
+        assertEquals(Boolean.TRUE, tracked.getNow(null));
+        background.runAll();
+        assertEquals(1, storage.saved().size());
+    }
+
+    @Test
+    @DisplayName("a failed write reports false, and a write of another row answers nobody")
+    void failedWriteReportsFalse() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+
+        var tracked = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        writer.saveNow(OTHER_PROFILE, PLAYER, row(9));
+        assertTrue(!tracked.isDone(), "another row's write says nothing about this one");
+
+        storage.succeed = false;
+        background.runAll();
+        assertEquals(Boolean.FALSE, tracked.getNow(null));
+    }
+
+    @Test
+    @DisplayName("a tracked save whose row is forgotten or deleted first reports false instead of hanging")
+    void forgottenOrDeletedRowReportsFalse() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+
+        var forgotten = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        writer.forget(PLAYER);
+        assertEquals(Boolean.FALSE, forgotten.getNow(null));
+
+        var deleted = writer.saveLaterTracked(PROFILE, PLAYER, row(2));
+        writer.deleteNow(PROFILE, PLAYER);
+        assertEquals(Boolean.FALSE, deleted.getNow(null));
+        background.runAll();
+        assertTrue(storage.saved().isEmpty());
+    }
+
+    @Test
+    @DisplayName("a later tracked save is not answered by an earlier write")
+    void earlierWriteDoesNotAnswerALaterCapture() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+
+        var first = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
+        Runnable firstWrite = background.tasks.poll();
+        // the first write is mid-flight when the second capture is queued
+        storage.beforeSave = data -> {
+        };
+        firstWrite.run();
+        var second = writer.saveLaterTracked(PROFILE, PLAYER, row(2));
+
+        assertEquals(Boolean.TRUE, first.getNow(null));
+        assertTrue(!second.isDone());
+        background.runAll();
+        assertEquals(Boolean.TRUE, second.getNow(null));
     }
 }

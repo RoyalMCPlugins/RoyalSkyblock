@@ -209,14 +209,68 @@ RoyalSkyblock can call `RoyalSkyblockApi.savePlayerNow` directly.
 `coop` or `ironman`). Both answer from memory only, so they never block, and return null while the
 player's profile is still loading or when the player is not on this server.
 
-### Profile events
+`savePlayerNowAsync(UUID player)` does the same and returns a `CompletableFuture<Boolean>` that
+completes on the main thread with true once a row holding the player's state as it was at the call is
+written, and false when the write failed or there was nothing to save. Use it when something is held
+back until the save is in the store, such as trade escrow.
 
-Two Bukkit events in `com.mystipixel.royalskyblock.api`, both fired on the main thread:
+`hasIslandRights(UUID player, String worldName)` answers whether the player may act as a member in that
+world right now: true outside island worlds, on the island of their active profile when their role may
+build, and for `royalskyblock.bypass`. A coop member who is on another of their profiles is a visitor on
+the coop island (`island.protection.members-need-active-profile`). Use it instead of reading the roster.
 
+`profilesOf(UUID player)` lists every profile a player owns or belongs to (id, name, game mode, owner,
+creation time, whether it is active), oldest first, read on the storage thread.
+
+### Gamemode features (Ironman)
+
+A gamemode file lists `blocked-features` (`trade`, `auctions`, `bazaar`, or any name a plugin uses).
+A plugin fires its own cancellable event wherever the feature starts and registers the class once:
+
+```java
+RoyalSkyblockApi.gate(TradeRequestEvent.class, "trade");
+```
+
+The class must implement `Cancellable` and have a public `Player getPlayer()`. Optional getters:
+`Player getOtherPlayer()` or `UUID getOtherPlayerId()` for a second party, and `String getFeature()`
+to name the feature per event (`auctions.bid`; blocking `auctions` blocks every `auctions.*`).
+RoyalSkyblock cancels the event at LOW priority when either player's active profile blocks the feature
+and tells the acting player why, so the firing plugin stays silent on a cancel.
+`featureBlocked(UUID player, String feature)` is the same check without an event or a message, for
+greying out a button; it also answers true while the player's profile is still loading. A gamemode file without a `blocked-features` list blocks a feature when its
+`blocked-commands` list holds one of the feature's command words.
+
+### Items that stay with the player
+
+An item whose persistent data holds `royalskyblock:keep_across_profiles` (BYTE `1`) is left out of
+every saved profile and stays in the inventory through a profile switch. Tag menu items this way
+instead of listing their slot under `profile.externally-managed-hotbar-slots`.
+
+### Events
+
+Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main thread:
+
+- `ProfilePreSwitchEvent` (cancellable; `getPlayer()`, `getFrom()`, `getTo()`, `getCause()`,
+  `isForced()`, `setDenyMessage(String)`): a switch is about to happen and the old profile is still
+  active. What a plugin puts into the player's inventory here, or in the `InventoryCloseEvent` that
+  follows, is saved with the old profile. Cancel while a write for the player is in flight. A forced
+  switch (the player lost the coop they were on) cannot be cancelled. Not fired on join or quit.
+- `ProfileCreateEvent` (`getProfileId()`, `getOwner()`, `getGamemode()`): a profile was created.
+- `CoopMemberRemoveEvent` (`getProfileId()`, `getIslandId()`, `getMember()`, `getMemberName()`,
+  `getCause()`, `getActor()`, `getSettlement()`): a member left, was kicked, or the coop was deleted.
+- `CoopPayoutEvent` (`getPlayer()`, `getFromProfile()`, `getToProfile()`): a removed member's savings
+  and items were delivered to their active profile. Move per-member data kept for the coop here. It can
+  fire again after a crash, so the move should be safe to repeat.
+- `IslandPreDeleteEvent` (cancellable; `getIslandId()`, `getProfileId()`, `getWorldName()`,
+  `getCause()`, `getActor()`, `setDenyMessage(String)`): an island is about to be deleted and its
+  world still exists. Cancel while a write for it is in flight; don't clean up yet, the delete can fail.
+- `IslandDeleteEvent` (`getIslandId()`, `getProfileId()`, `getWorldName()`): the island is gone. Remove
+  per-island data here. A profile delete fires `ProfileDeleteEvent` after it.
 - `ProfileSwitchEvent` (`getPlayer()`, `getFrom()`, `getTo()`, `isJoin()`): the player's active profile
   changed and the new profile's state, eco data included, is loaded. It also fires once on join when
   the profile has loaded, with `getFrom()` null. Drop anything cached per profile here.
-- `ProfileDeleteEvent` (`getProfileId()`, `getOwner()`): a profile and its island were deleted.
+- `ProfileDeleteEvent` (`getProfileId()`, `getOwner()`, `getFormerMembers()`): a profile and its island
+  were deleted. Former members are still owed what they had there: keep their data until `CoopPayoutEvent`.
 
 A plugin without a build dependency can listen by class name with
 `Bukkit.getPluginManager().registerEvent(...)` and read the getters by reflection.

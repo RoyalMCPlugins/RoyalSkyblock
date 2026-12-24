@@ -110,6 +110,11 @@ island:
   # Either way a visitor cannot break, place, or use buckets.
   protection:
     visitor-mode: read-only
+    # A coop member has member rights (build, chests, pickup, minions) only while the coop is their
+    # ACTIVE profile. On another of their profiles, Ironman included, they are a visitor on the coop
+    # island, so they cannot carry chest contents or drops over to that other profile.
+    # false = the old behaviour: anyone on the roster has member rights whatever profile they are on.
+    members-need-active-profile: true
 
   # Max members on a fresh island (owner counts as one). Raised by island upgrades.
   starting-member-limit: 4
@@ -450,6 +455,8 @@ settings:
 profile:
   # Hotbar slots (1-9) owned by another plugin (e.g. RoyalJoin's menu item), left out of the
   # per-profile inventory so the item isn't duplicated or lost on a profile switch.
+  # Plugins that tag their items for RoyalSkyblock (royalskyblock:keep_across_profiles) need no
+  # entry here: a tagged item stays with the player whatever slot it is in.
   externally-managed-hotbar-slots: []
 
 # Island trash: deleted islands are archived to plugins/RoyalSkyblock/trash/ as .slime files.
