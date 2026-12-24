@@ -214,9 +214,10 @@ plugin can call them by reflection without depending on RoyalSkyblock at build t
 hunger, eco progression) right away instead of at the next autosave or quit. Call it after anything
 that moves items or money between players, such as a completed trade, so a crash can't roll one side
 back. It uses the same path as the periodic autosave: captured on the main thread, written on the
-storage thread, and never written over a later save. Calls for the same player within one second fold
-into one save at the end of that second. It returns false if RoyalSkyblock isn't enabled or the player
-has no loaded profile, and can be called from any thread.
+storage thread, and never written over a later save. Several calls in one tick share
+a save on the next tick, and after 40 saves in quick succession a player gets one a second. It
+returns false if RoyalSkyblock isn't enabled or the player has no loaded profile, and can be called
+from any thread.
 
 ```java
 try {

@@ -5,14 +5,26 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-// Rate limit for on-demand saves: at most one save per player per cooldown. Requests inside the cooldown
-// fold into one trailing save at its end, so the newest state is still written. Main thread only.
+// Rate limit for on-demand saves. Callers store money elsewhere at once, so a save that waits is a window in
+// which a crash gives items back: the saves of one action go through, and only a flood waits for the cooldown.
+// Whatever can't be saved at once folds into one trailing save, so the newest state is still written. Main
+// thread only.
 final class SaveRequests {
 
     enum Decision { NOW, DEFERRED, COALESCED }
 
+    // saves a player may have in a row; one comes back per cooldown. A bazaar "sell all" is one trade, a tick
+    // or so apart, per item type, and an inventory holds up to 36 types.
+    static final int BURST = 40;
+    // requests this close together are one action (a sale of several item types) and share a save
+    static final long TICK_MILLIS = 50L;
+
+    // the saves left right after the last one, and when that was
+    private record Budget(double left, long lastSave) {
+    }
+
     private final long cooldownMillis;
-    private final Map<UUID, Long> lastSave = new HashMap<>();
+    private final Map<UUID, Budget> budgets = new HashMap<>();
     private final Map<UUID, Long> pendingDueAt = new HashMap<>();
 
     SaveRequests(long cooldownMillis) {
@@ -26,19 +38,42 @@ final class SaveRequests {
             return Decision.COALESCED;
         }
         pendingDueAt.remove(player);
-        Long last = lastSave.get(player);
-        if (last != null && now - last < cooldownMillis) {
-            pendingDueAt.put(player, last + cooldownMillis);
+        long wait = waitMillis(player, now);
+        if (wait > 0) {
+            pendingDueAt.put(player, now + wait);
             return Decision.DEFERRED;
         }
-        lastSave.put(player, now);
+        spend(player, now);
         return Decision.NOW;
+    }
+
+    private long waitMillis(UUID player, long now) {
+        Budget budget = budgets.get(player);
+        if (budget == null) {
+            return 0L;
+        }
+        double missing = 1.0 - left(budget, now);
+        long untilNextSave = missing <= 0 ? 0L : (long) Math.ceil(missing * cooldownMillis);
+        long untilNextTick = budget.lastSave() + TICK_MILLIS - now;
+        // never more than the cooldown, also when the clock was set back
+        return Math.min(cooldownMillis, Math.max(untilNextSave, untilNextTick));
+    }
+
+    private double left(Budget budget, long now) {
+        double back = Math.max(0L, now - budget.lastSave()) / (double) cooldownMillis;
+        return Math.min(BURST, budget.left() + back);
+    }
+
+    private void spend(UUID player, long now) {
+        Budget budget = budgets.get(player);
+        double left = budget == null ? BURST : left(budget, now);
+        budgets.put(player, new Budget(Math.max(0.0, left - 1.0), now));
     }
 
     // how long a DEFERRED save waits
     long remainingMillis(UUID player, long now) {
-        Long last = lastSave.get(player);
-        return last == null ? 0L : Math.max(0L, last + cooldownMillis - now);
+        Long dueAt = pendingDueAt.get(player);
+        return dueAt == null ? 0L : Math.max(0L, dueAt - now);
     }
 
     // players whose folded save has not had its turn yet
@@ -51,17 +86,17 @@ final class SaveRequests {
         if (pendingDueAt.remove(player) == null) {
             return false;
         }
-        lastSave.put(player, now);
+        spend(player, now);
         return true;
     }
 
     // on quit: the quit save covers anything pending
     void forget(UUID player) {
         pendingDueAt.remove(player);
-        lastSave.remove(player);
+        budgets.remove(player);
     }
 
     int tracked() {
-        return lastSave.size();
+        return budgets.size();
     }
 }
