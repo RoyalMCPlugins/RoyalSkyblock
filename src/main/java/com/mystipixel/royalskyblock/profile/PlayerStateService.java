@@ -31,6 +31,8 @@ public final class PlayerStateService {
     // empty replacement inventory never overwrites the stored row. Cleared on the next successful load.
     private final java.util.Set<UUID> loadFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    private final CarriedNotes notes = new CarriedNotes();
+
     private final ProfileRowWriter rows;
 
     public PlayerStateService(RoyalSkyblockPlugin plugin, Storage storage) {
@@ -41,6 +43,10 @@ public final class PlayerStateService {
 
     ProfileRowWriter rows() {
         return rows;
+    }
+
+    CarriedNotes notes() {
+        return notes;
     }
 
     /** Capture the player's current state into {@code profileId}'s saved data + eco shadow. */
@@ -138,7 +144,8 @@ public final class PlayerStateService {
                 player.getExp(),
                 player.getHealth(),
                 player.getFoodLevel(),
-                player.getSaturation());
+                player.getSaturation(),
+                notes.toSave(player.getUniqueId(), profileId));
     }
 
     // effects this long are kept up by a plugin or an admin, not brewed; clearing them would switch a perk off
@@ -179,6 +186,7 @@ public final class PlayerStateService {
         // player so save() keeps the stored row, and tell them.
         if ((data.inventory() != null && restored == null) || (data.enderChest() != null && chest == null)) {
             loadFailed.add(player.getUniqueId());
+            notes.forget(player.getUniqueId());
             player.getInventory().clear();
             player.getEnderChest().clear();
             player.updateInventory();
@@ -188,6 +196,7 @@ public final class PlayerStateService {
             return;
         }
         loadFailed.remove(player.getUniqueId());
+        notes.loaded(player.getUniqueId(), profileId, data.notes());
         List<ItemStack> displaced = keepWithPlayer(restored, player.getInventory().getContents(),
                 externallyManagedSlots(), PlayerStateService::keptAcrossProfiles);
         player.getInventory().setContents(restored);

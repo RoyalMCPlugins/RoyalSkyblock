@@ -84,6 +84,33 @@ public final class RoyalSkyblockApi {
     }
 
     /**
+     * Keep a small value with the player's active profile, in the same database row as its inventory. It is written
+     * by the profile's next save, never apart from it, so after a crash the note always matches the items that
+     * were stored with it. A plugin that hands out items can set a note in the same tick and later tell whether the
+     * inventory it finds already holds them. Every profile has its own notes; they are gone when it is deleted.
+     *
+     * <p>Main thread, in the same tick as the inventory change it belongs to. Saves nothing by itself: ask for a
+     * save with {@link #savePlayerNowAsync}.
+     *
+     * @param key   yours alone, for example {@code yourplugin:thing}: up to 64 of {@code a-z 0-9 _ . : -}
+     * @param value one line, up to 8192 characters; null or blank removes the note
+     * @return false if it was not kept: nothing is loaded for the player, or the key or value does not fit
+     */
+    public static boolean setProfileNote(UUID player, String key, String value) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        return plugin != null && player != null && plugin.profiles().setNote(player, key, value);
+    }
+
+    /**
+     * A note of the player's active profile, as last set or as it was stored with the inventory they were given.
+     * Blank if there is none; null when no profile is loaded for them here. From {@code ProfileSwitchEvent} on.
+     */
+    public static String profileNote(UUID player, String key) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        return plugin == null || player == null || key == null ? null : plugin.profiles().note(player, key);
+    }
+
+    /**
      * Have RoyalSkyblock enforce a gamemode's {@code blocked-features} on another plugin's event. Fire the
      * event wherever the feature starts (command, menu button, API method, accepting a request), register
      * its class here once when your plugin enables, and do nothing when it comes back cancelled:

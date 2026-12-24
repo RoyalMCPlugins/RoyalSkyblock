@@ -7,6 +7,7 @@ import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.ProfileNotes;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
 import com.mystipixel.royalcommon.storage.PlayerHandoff;
@@ -48,7 +49,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 5;
+    static final int SCHEMA_VERSION = 6;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -161,6 +162,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 5) {
                 addColumnIfMissing(c, "islands", "guests", "TEXT");   // null = none; MySQL allows no default here
+            }
+            if (from < 6) {
+                addColumnIfMissing(c, "profile_data", "notes", "TEXT");
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -1154,7 +1158,7 @@ public final class SqlStorage implements Storage {
     }
 
     public @Nullable ProfileData getProfileData(UUID profileId, UUID playerUuid) {
-        String sql = "SELECT inventory, ender_chest, exp_level, exp_progress, health, food, saturation "
+        String sql = "SELECT inventory, ender_chest, exp_level, exp_progress, health, food, saturation, notes "
                 + "FROM profile_data WHERE profile_id = ? AND player_uuid = ?";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, profileId.toString());
@@ -1165,7 +1169,7 @@ public final class SqlStorage implements Storage {
                 }
                 return new ProfileData(rs.getBytes("inventory"), rs.getBytes("ender_chest"),
                         rs.getInt("exp_level"), rs.getFloat("exp_progress"), rs.getDouble("health"),
-                        rs.getInt("food"), rs.getFloat("saturation"));
+                        rs.getInt("food"), rs.getFloat("saturation"), ProfileNotes.decode(rs.getString("notes")));
             }
         } catch (SQLException e) {
             // null means "no row" and loads an empty slate, which the next save would write over the real row
@@ -1175,12 +1179,12 @@ public final class SqlStorage implements Storage {
 
     public boolean saveProfileData(UUID profileId, UUID playerUuid, ProfileData data) {
         String sql = mysql()
-                ? "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation) "
-                + "VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE inventory=VALUES(inventory), ender_chest=VALUES(ender_chest), "
-                + "exp_level=VALUES(exp_level), exp_progress=VALUES(exp_progress), health=VALUES(health), food=VALUES(food), saturation=VALUES(saturation)"
-                : "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation) "
-                + "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(profile_id, player_uuid) DO UPDATE SET inventory=excluded.inventory, ender_chest=excluded.ender_chest, "
-                + "exp_level=excluded.exp_level, exp_progress=excluded.exp_progress, health=excluded.health, food=excluded.food, saturation=excluded.saturation";
+                ? "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation, notes) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE inventory=VALUES(inventory), ender_chest=VALUES(ender_chest), "
+                + "exp_level=VALUES(exp_level), exp_progress=VALUES(exp_progress), health=VALUES(health), food=VALUES(food), saturation=VALUES(saturation), notes=COALESCE(VALUES(notes), notes)"
+                : "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation, notes) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(profile_id, player_uuid) DO UPDATE SET inventory=excluded.inventory, ender_chest=excluded.ender_chest, "
+                + "exp_level=excluded.exp_level, exp_progress=excluded.exp_progress, health=excluded.health, food=excluded.food, saturation=excluded.saturation, notes=COALESCE(excluded.notes, notes)";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, profileId.toString());
             st.setString(2, playerUuid.toString());
@@ -1191,6 +1195,7 @@ public final class SqlStorage implements Storage {
             st.setDouble(7, data.health());
             st.setInt(8, data.food());
             st.setFloat(9, data.saturation());
+            st.setString(10, ProfileNotes.encode(data.notes()));
             st.executeUpdate();
             return true;
         } catch (SQLException e) {

@@ -782,6 +782,7 @@ public final class ProfileManager {
             storage.setActiveProfile(uuid, active);
             activeProfile.put(uuid, active);
             // seed the new profile with the player's current state rather than wiping it
+            state.notes().loaded(uuid, active, Map.of());
             state.save(player, active);
             return;
         }
@@ -813,6 +814,7 @@ public final class ProfileManager {
             Profile created = createDefaultProfile(player);
             storage.setActiveProfile(uuid, created.id());
             activeProfile.put(uuid, created.id());
+            state.notes().loaded(uuid, created.id(), Map.of());
             state.save(player, created.id());     // seed the new profile with what they're carrying
             return;
         }
@@ -869,6 +871,7 @@ public final class ProfileManager {
         }
         // behind whatever is still queued: a switch just before may not have written the profile it left yet
         state.rows().forgetQueued(player.getUniqueId());
+        state.notes().forget(player.getUniqueId());
         saveRequests.forget(player.getUniqueId());
         toldRemoved.remove(player.getUniqueId());
         toldWaiting.remove(player.getUniqueId());
@@ -901,6 +904,18 @@ public final class ProfileManager {
         if (active != null) {
             state.saveInBackground(player, active);
         }
+    }
+
+    /** See {@link com.mystipixel.royalskyblock.api.RoyalSkyblockApi#profileNote}. */
+    public @Nullable String note(UUID player, String key) {
+        UUID active = refused.contains(player) ? null : activeProfile.get(player);
+        return active == null ? null : state.notes().get(player, active, key);
+    }
+
+    /** See {@link com.mystipixel.royalskyblock.api.RoyalSkyblockApi#setProfileNote}. */
+    public boolean setNote(UUID player, String key, @Nullable String value) {
+        UUID active = refused.contains(player) ? null : activeProfile.get(player);
+        return active != null && state.notes().set(player, active, key, value);
     }
 
     /**

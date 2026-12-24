@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.ProfileNotes;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.willfp.eco.core.config.Configs;
 import com.willfp.eco.core.config.interfaces.Config;
@@ -575,7 +576,13 @@ public final class EcoStorage implements Storage {
         }
         return new ProfileData(decode(row.getStringOrNull("inventory")), decode(row.getStringOrNull("ender-chest")),
                 row.getInt("exp-level"), (float) row.getDouble("exp-progress"), row.getDouble("health"),
-                row.getInt("food"), (float) row.getDouble("saturation"));
+                row.getInt("food"), (float) row.getDouble("saturation"),
+                ProfileNotes.decode(noteText(row)));
+    }
+
+    private static @Nullable String noteText(Config row) {
+        byte[] notes = decode(row.getStringOrNull("notes"));
+        return notes == null ? null : new String(notes, StandardCharsets.UTF_8);
     }
 
     @Override
@@ -590,6 +597,14 @@ public final class EcoStorage implements Storage {
         row.set("health", data.health());
         row.set("food", data.food());
         row.set("saturation", (double) data.saturation());
+        // base64 as well: the text has tabs and line ends in it
+        String notes = ProfileNotes.encode(data.notes());
+        if (notes == null) {
+            Config stored = read(profileDataUuid(profileId, playerUuid), profileDataKey);
+            row.set("notes", present(stored) ? stored.getStringOrNull("notes") : null);
+        } else {
+            row.set("notes", encode(notes.getBytes(StandardCharsets.UTF_8)));
+        }
         write(profileDataUuid(profileId, playerUuid), profileDataKey, row);
         return true;
     }
