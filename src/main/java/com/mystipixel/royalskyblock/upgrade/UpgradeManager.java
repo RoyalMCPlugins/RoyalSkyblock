@@ -160,18 +160,19 @@ public final class UpgradeManager {
     public void finishPending() {
         DbExecutor db = plugin.db();
         // each answer may start the purchase's next step
-        for (int step = 0; db != null && step < MAX_STEPS && unanswered.get() > 0; step++) {
+        boolean drained = true;
+        for (int step = 0; db != null && drained && step < MAX_STEPS && unanswered.get() > 0; step++) {
             try {
                 db.submit("finish upgrade purchases", () -> {
                 }).get(15, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return;
+                drained = false;
             } catch (ExecutionException | TimeoutException e) {
                 plugin.getLogger().warning("Upgrade purchases still running at shutdown: " + e);
-                return;
+                drained = false;
             }
-            answers.runWaiting();
+            answers.runWaiting();   // also after a timeout: these are reserved and not yet paid
         }
     }
 
@@ -257,7 +258,15 @@ public final class UpgradeManager {
         }
         Integer radius = radiusFor(def, reservation.targetTier());
         return onDb("finish upgrade", () -> plugin.storage().completePending(reservation, radius))
-                .thenApply(completed -> {
+                .handle((completed, error) -> {
+                    if (error != null) {
+                        // no refund: the paid reservation is still stored, so the tier comes when it runs out
+                        plugin.getLogger().warning("Upgrade " + def.key() + " on island " + island.id()
+                                + " is paid but could not be finished yet; it finishes within a few minutes: "
+                                + error.getMessage());
+                        pending.put(pkey(island.id(), def.key()), reservation);
+                        return PurchaseResult.IN_PROGRESS;
+                    }
                     if (!completed) {
                         plugin.currency().refund(player, price);
                         return PurchaseResult.FAILED;
@@ -349,7 +358,8 @@ public final class UpgradeManager {
         ticking = true;
         Map<String, UpgradeDef> defs = Map.copyOf(upgrades);
         Storage storage = plugin.storage();
-        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack))
+        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack,
+                e -> plugin.getLogger().severe(e.getMessage())))
                 .whenComplete((completed, error) -> {
                     ticking = false;
                     if (error != null) {
@@ -370,7 +380,8 @@ public final class UpgradeManager {
      * @return the upgrades this call finished
      */
     static List<PendingUpgrade> claimDue(Storage storage, long now, Collection<UUID> hosted,
-                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack) {
+                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack,
+                                        Consumer<StorageException> failed) {
         List<PendingUpgrade> completed = new ArrayList<>();
         for (PendingUpgrade p : storage.duePending(now, hosted)) {
             UpgradeDef def = defs.get(p.upgradeKey());
@@ -378,8 +389,13 @@ public final class UpgradeManager {
                 unknownTrack.accept(p);
                 continue;
             }
-            if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
-                completed.add(p);
+            try {
+                if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
+                    completed.add(p);
+                }
+            } catch (StorageException e) {
+                // its row stays for the next pass; the ones finished above must still be handed out
+                failed.accept(e);
             }
         }
         return completed;

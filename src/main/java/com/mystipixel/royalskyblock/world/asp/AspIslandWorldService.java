@@ -159,7 +159,7 @@ public final class AspIslandWorldService implements IslandWorldService {
     // loaded or after RELEASE_MAX_TICKS. Entities unload a little after their chunks, so this waits for both.
     private CompletableFuture<Void> releaseChunks(World world) {
         CompletableFuture<Void> released = new CompletableFuture<>();
-        Bukkit.getScheduler().runTask(plugin, () -> {
+        plugin.reloadSafe().next(() -> {
             try {
                 if (!world.getPlayers().isEmpty()) {
                     released.complete(null);   // someone walked in: the unload below refuses anyway
@@ -183,10 +183,10 @@ public final class AspIslandWorldService implements IslandWorldService {
                     if (released.isDone()) {
                         return;
                     }
-                    try {
-                        Bukkit.getScheduler().runTask(plugin, () -> released.complete(null));
-                    } catch (RuntimeException disabled) {
-                        released.complete(null);   // plugin disabled: no main thread left to wait for
+                    if (plugin.isEnabled()) {
+                        plugin.reloadSafe().next(() -> released.complete(null));
+                    } else {
+                        released.complete(null);   // no main thread left to wait for
                     }
                 });
         return released;

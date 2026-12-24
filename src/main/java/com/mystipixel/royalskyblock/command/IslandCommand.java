@@ -1200,7 +1200,8 @@ public final class IslandCommand {
             for (String name : orphans) {
                 try {
                     plugin.islands().trash().archive(name, true);
-                    plugin.worlds().deleteIsland(name).join();
+                    // the timeout is for a server stopping meanwhile, which never finishes the delete
+                    plugin.worlds().deleteIsland(name).orTimeout(1, java.util.concurrent.TimeUnit.MINUTES).join();
                     moved++;
                 } catch (Exception e) {
                     failed++;
