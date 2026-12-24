@@ -1,4 +1,4 @@
-#  RoyalSkyblock  ·  Coop Bank: Transactions
+#  RoyalSkyblock  ·  Bank: Transactions
 #  The 0 slots fill at runtime with the bank's recent ledger entries (newest first).
 #  Opened from both the coop bank and the personal bank, for whichever account it was
 #  opened from.
@@ -9,7 +9,7 @@
 #  A slot without one is silent; leave buttons that open another menu silent so
 #  the destination's open sound doesn't double up.
 
-title: "&8Skyblock &7» &fCoop Transactions"
+title: "&8Skyblock &7» &fBank Transactions"
 rows: 6
 
 # Menu sounds (enabled: false silences one). Click sounds live on each slot.
