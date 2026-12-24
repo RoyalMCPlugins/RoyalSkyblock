@@ -17,11 +17,14 @@ import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.util.Text;
+import net.kyori.adventure.text.Component;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -873,6 +876,38 @@ public final class IslandCommand {
             return;
         }
         plugin.gui().open(player, GuiManager.COOP);
+    }
+
+    /** {@code /is chat <message>}: to every coop member online on this server. */
+    void handleChat(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
+            return;
+        }
+        String text = String.join(" ", Arrays.copyOfRange(args, 1, args.length)).trim();
+        if (text.isEmpty()) {
+            plugin.messages().send(player, "coop.chat.usage");
+            return;
+        }
+        Profile profile = plugin.profiles().getActiveProfile(player);
+        if (profile == null || profile.gamemode() != Gamemode.COOP) {
+            plugin.messages().send(player, "coop.chat.not-on-coop");
+            return;
+        }
+        Component line = Text.withLiteral(plugin.messages().raw("coop.chat.format",
+                "player", player.getName(), "profile", profile.name()), "%message%", text);
+        int others = 0;
+        for (Player online : plugin.getServer().getOnlinePlayers()) {
+            if (profile.isMember(online.getUniqueId())) {
+                online.sendMessage(line);
+                others += online == player ? 0 : 1;
+            }
+        }
+        // for moderation, like normal chat
+        plugin.getLogger().info("[Coop chat] [" + profile.name() + "] " + player.getName() + ": " + text);
+        if (others == 0) {
+            plugin.messages().send(player, "coop.chat.nobody");
+        }
     }
 
     void handleManage(CommandSender sender) {

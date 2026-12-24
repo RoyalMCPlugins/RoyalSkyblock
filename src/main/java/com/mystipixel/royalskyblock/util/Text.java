@@ -19,6 +19,11 @@ public final class Text {
         return LEGACY.deserialize(input == null ? "" : input);
     }
 
+    /** {@code template} coloured, with {@code token} replaced by {@code text} exactly as it was typed. */
+    public static Component withLiteral(String template, String token, String text) {
+        return color(template).replaceText(replace -> replace.matchLiteral(token).replacement(Component.text(text)));
+    }
+
     /**
      * The same colouring as {@link #color}, as a legacy {@code §}-formatted String for APIs that still take
      * one (eco's {@code MenuBuilder.setTitle}). Goes through the serializer so hex colours keep working.
