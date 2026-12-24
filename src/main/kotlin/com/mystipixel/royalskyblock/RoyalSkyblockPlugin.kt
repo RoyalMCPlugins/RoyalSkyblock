@@ -726,7 +726,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     // eco injects the commands into the command map, so none need a commands: entry in plugin.yml
     private fun registerCommands() {
-        CommandIsland(this).register()
+        CommandIsland(this, integrationRegistry).register()
         BankCommand(this).register()
     }
 

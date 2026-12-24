@@ -20,7 +20,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.logging.Level;
 
 /**
  * Resolves RoyalSkyblock's placeholders for both front ends: {@link RoyalSkyblockExpansion} for
@@ -124,8 +128,32 @@ public final class IslandPlaceholders {
         return ranked;
     }
 
-    /** Resolve one placeholder, or null when the id is not one of ours. */
-    public String resolve(OfflinePlayer player, String params) {
+    /** Resolve one placeholder, or null when the id is neither one of ours nor an extension's. */
+    public @Nullable String resolve(OfflinePlayer player, String params) {
+        String own = resolveOwn(player, params);
+        return own != null ? own : resolveExtension(player, params);
+    }
+
+    // extension placeholders that threw, already logged: a scoreboard asks many times a second
+    private final Set<String> failed = ConcurrentHashMap.newKeySet();
+
+    private @Nullable String resolveExtension(OfflinePlayer player, String id) {
+        Function<OfflinePlayer, String> resolver = plugin.integrations().placeholder(id);
+        if (resolver == null) {
+            return null;
+        }
+        try {
+            String value = resolver.apply(player);
+            return value != null ? value : "";
+        } catch (RuntimeException e) {
+            if (failed.add(id)) {
+                plugin.getLogger().log(Level.WARNING, "The extension placeholder '" + id + "' failed", e);
+            }
+            return "";
+        }
+    }
+
+    private @Nullable String resolveOwn(OfflinePlayer player, String params) {
         if (params == null) {
             return "";
         }

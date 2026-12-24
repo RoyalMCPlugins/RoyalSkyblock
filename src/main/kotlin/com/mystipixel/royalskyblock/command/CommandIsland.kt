@@ -1,6 +1,8 @@
 package com.mystipixel.royalskyblock.command
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin
+import com.mystipixel.royalskyblock.api.Integrations
+import com.mystipixel.royalskyblock.api.Integrations.ExtensionSubcommand
 import com.mystipixel.royalskyblock.island.Island
 import com.mystipixel.royalskyblock.island.Island.GuestStatus
 import com.mystipixel.royalskyblock.profile.Profile
@@ -21,10 +23,12 @@ import java.util.Locale
  *
  * `profile` and `admin` route their own second level, since their handlers read the full argument array.
  */
-class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
+class CommandIsland(private val plugin: RoyalSkyblockPlugin, integrations: Integrations) :
     PluginCommand(plugin, "island", "royalskyblock.use", false) {
 
     private val handlers = IslandCommand(plugin)
+    private val names = mutableSetOf<String>()
+    private val extensionCommands = mutableListOf<ExtensionSubcommand>()
 
     init {
         // plain actions, in the order /is help lists them
@@ -95,6 +99,15 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("admin", permission = "royalskyblock.admin", playersOnly = false, complete = ::completeAdmin) { s, a ->
             handlers.handleAdmin(s, a)
         }
+
+        for (extra in integrations.subcommands()) {
+            if (extra.name() in names || extra.name() == "help") {
+                plugin.logger.warning("An extension's /is ${extra.name()} is ignored: RoyalSkyblock has its own.")
+                continue
+            }
+            extensionCommands += extra
+            leaf(extra.name()) { s, a -> extra.handler().accept(s as Player, a.copyOfRange(1, a.size)) }
+        }
     }
 
     /**
@@ -107,7 +120,7 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
             plugin.messages().sendPlain(sender, "general.unknown-subcommand", "command", first)
             return
         }
-        handlers.sendHelp(sender)
+        handlers.sendHelp(sender, extensionCommands)
     }
 
     override fun getAliases(): List<String> = listOf("is", "sb", "skyblock")
@@ -123,6 +136,7 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         complete: (CommandSender, List<String>) -> List<String> = { _, _ -> emptyList() },
         run: (CommandSender, Array<String>) -> Unit
     ) {
+        names += name
         addSubcommand(object : Subcommand(plugin, name, permission, playersOnly) {
             override fun onExecute(sender: CommandSender, args: List<String>) {
                 run(sender, (listOf(name) + args).toTypedArray())

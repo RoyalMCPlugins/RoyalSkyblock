@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.command;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.api.Integrations;
 import com.willfp.eco.core.Eco;
 import com.willfp.eco.core.command.CommandBase;
 import com.willfp.eco.core.command.PluginCommandBase;
@@ -53,7 +54,11 @@ class CommandPermissionTest {
         // mock it (the eco/Bukkit hierarchy defeats its inline mock maker), and a real one needs a server.
         RoyalSkyblockPlugin plugin = allocate(RoyalSkyblockPlugin.class);
         List<String[]> commands = new ArrayList<>();   // {path, permission}
-        walk(new CommandIsland(plugin), "", commands);
+        Integrations integrations = new Integrations();
+        integrations.registerSubcommand("Minions", () -> "your minions", (player, args) -> { });
+        walk(new CommandIsland(plugin, integrations), "", commands);
+        assertTrue(commands.stream().anyMatch(command -> command[0].equals("island minions")),
+                "an extension's subcommand is missing");
         walk(new BankCommand(plugin), "", commands);
         assertTrue(commands.size() > 20, "the /is tree came out suspiciously small: " + commands.size());
 

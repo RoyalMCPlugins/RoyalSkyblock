@@ -165,6 +165,9 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `top_<n>_name` · `top_<n>_level` | Leaderboard places 1 to 10, updated every minute. Need no player in PlaceholderAPI, so they work in holograms |
 | `has_island` · `on_island` · `on_own_island` · `island_level` | `true`/`false` checks, and the level of the island the player stands on |
 
+Extensions can add their own (`Integrations.registerPlaceholder`), as well as `/is` subcommands
+(`Integrations.registerSubcommand`).
+
 ## Permissions
 
 | Node | Default | Grants |

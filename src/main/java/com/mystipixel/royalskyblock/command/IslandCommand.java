@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.command;
 
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.api.Integrations;
 import com.mystipixel.royalskyblock.config.ContentSplitter;
 import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.data.StorageException;
@@ -1610,7 +1611,7 @@ public final class IslandCommand {
                 }));
     }
 
-    void sendHelp(CommandSender sender) {
+    void sendHelp(CommandSender sender, List<Integrations.ExtensionSubcommand> extras) {
         plugin.messages().sendPlain(sender, "help.header");
         plugin.messages().sendPlain(sender, "help.subtitle");
         plugin.messages().sendPlain(sender, "help.island");
@@ -1621,6 +1622,10 @@ public final class IslandCommand {
         plugin.messages().sendPlain(sender, "help.coop");
         plugin.messages().sendPlain(sender, "help.manage");
         plugin.messages().sendPlain(sender, "help.guests");
+        for (Integrations.ExtensionSubcommand extra : extras) {
+            plugin.messages().sendPlain(sender, "help.extension", "command", extra.name(),
+                    "description", extra.description().get());
+        }
         plugin.messages().sendPlain(sender, "help.delete");
         if (sender.hasPermission("royalskyblock.admin")) {
             plugin.messages().sendPlain(sender, "help.admin");
