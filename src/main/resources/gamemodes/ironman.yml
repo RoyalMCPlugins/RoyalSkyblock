@@ -14,6 +14,10 @@
 #                        splits it (auctions.sell). [] = none. Delete the whole key
 #                        and features follow blocked-commands instead.
 #    blocked-commands  - command words (no slash) refused on this gamemode; [] = none
+#    pickup-from-others - false = nothing another profile dropped, lost on death or threw can
+#                        be picked up, not even by hoppers and mobs on the island. That
+#                        covers visitors and the player's own other profiles. Drops from
+#                        mobs, blocks and minions are always fine. true = no such rule
 
 display-name: "&f&lIRONMAN"
 description: "&7No auction house, bazaar, or trading. Earn everything yourself."
@@ -22,6 +26,7 @@ blocked-features:
   - trade
   - auctions
   - bazaar
+pickup-from-others: true
 blocked-commands:
   - ah
   - auctionhouse

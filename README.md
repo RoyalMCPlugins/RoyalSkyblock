@@ -59,7 +59,7 @@ Settings in one place, text and content split out, the same layout across the Ro
 | `bank.yml` | The built-in bank: levels, max balances, interest, upgrade costs. |
 | `levels.yml` | Island-level block values + scan/auto-recalc tuning + level-up rewards. |
 | `upgrades.yml` | Island upgrades (size / guest limit / coop slots): tiers, costs, wait/skip times. |
-| `gamemodes/*.yml` | One ruleset per gamemode (Solo / Coop / Ironman): display, icon, blocked commands. |
+| `gamemodes/*.yml` | One ruleset per gamemode (Solo / Coop / Ironman): display, icon, blocked features and commands, `pickup-from-others`. |
 | `gui/<category>/*.yml` | One file per menu, grouped into folders: `core`, `profile`, `island`, `coop`, `bank`, `level`. Rows, a filler mask, and slots placed by row/column with click effects. |
 
 Run `/is reload` to reload **all** of the above (config, messages, gamemodes, currencies, upgrades,
@@ -166,7 +166,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `royalskyblock.use` / `.create` / `.home` / `.visit` / `.invite` / `.upgrade` / `.settings` / `.bank` | true | Normal player actions |
 | `royalskyblock.admin` | op | `/is reload`, `/is admin …` |
 | `royalskyblock.bypass` | op | Ignore island build protection / flow limiter |
-| `royalskyblock.gamemode.bypass` | false | Ignore gamemode command rules (e.g. Ironman blocked commands). **Not** given to ops. |
+| `royalskyblock.gamemode.bypass` | false | Ignore gamemode rules (e.g. Ironman blocked commands and item pickup). **Not** given to ops. |
 | `royalskyblock.playmode.bypass` | op | Ignore the per-world gamemode enforcement |
 
 ## EconGuard integration

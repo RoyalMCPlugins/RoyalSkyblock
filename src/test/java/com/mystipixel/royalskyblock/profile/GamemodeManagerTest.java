@@ -68,4 +68,16 @@ class GamemodeManagerTest {
         modes.reload();
         assertEquals(Set.of("ah", "trade"), modes.ruleset(Gamemode.IRONMAN).blockedCommands());
     }
+
+    @Test
+    void pickupFromOthersIsAllowedUnlessAFileSaysNo() throws IOException {
+        GamemodeManager modes = new GamemodeManager(plugin);
+        assertTrue(modes.ruleset(Gamemode.IRONMAN).pickupFromOthers());
+        assertEquals(false, modes.anyRefusesForeignItems());
+        ironman("blocked-commands: []\npickup-from-others: false\n");
+        modes.reload();
+        assertEquals(false, modes.ruleset(Gamemode.IRONMAN).pickupFromOthers());
+        assertTrue(modes.ruleset(Gamemode.SOLO).pickupFromOthers());
+        assertTrue(modes.anyRefusesForeignItems());
+    }
 }

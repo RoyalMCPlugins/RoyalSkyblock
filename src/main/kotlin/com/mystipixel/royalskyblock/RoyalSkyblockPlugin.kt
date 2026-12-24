@@ -42,6 +42,7 @@ import com.mystipixel.royalskyblock.libreforge.RoyalHolderListener
 import com.mystipixel.royalskyblock.libreforge.RoyalHolders
 import com.mystipixel.royalskyblock.listener.CommandGateListener
 import com.mystipixel.royalskyblock.listener.FlowLimiterListener
+import com.mystipixel.royalskyblock.listener.ForeignItemListener
 import com.mystipixel.royalskyblock.listener.GeneratorListener
 import com.mystipixel.royalskyblock.listener.IslandPortalListener
 import com.mystipixel.royalskyblock.listener.IslandRulesListener
@@ -368,6 +369,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         server.pluginManager.registerEvents(VoidListener(this), this)
         server.pluginManager.registerEvents(CommandGateListener(this), this)
         server.pluginManager.registerEvents(FlowLimiterListener(this), this)
+        server.pluginManager.registerEvents(ForeignItemListener(this), this)
         server.pluginManager.registerEvents(guiManager!!, this)
         server.pluginManager.registerEvents(borderService!!, this)
 
