@@ -243,6 +243,21 @@ public final class ProfileManager {
 
     // A member who plays here was removed on another server: they leave the coop now, not at their next join,
     // so what they carry is saved before anyone can claim it.
+    // The minute tick asks about every coop played here, since a poll can miss a change.
+    void moveOffRemoved() {
+        java.util.Set<UUID> played = new java.util.HashSet<>();
+        for (Player online : Bukkit.getOnlinePlayers()) {
+            UUID active = loadedActiveProfileId(online.getUniqueId());
+            Profile profile = active == null ? null : profileCache.get(active);
+            if (profile != null && profile.gamemode() == Gamemode.COOP) {
+                played.add(active);
+            }
+        }
+        if (!played.isEmpty()) {
+            reload(played);
+        }
+    }
+
     private void moveOffRemoved(Profile coop) {
         for (Player online : List.copyOf(Bukkit.getOnlinePlayers())) {
             UUID uuid = online.getUniqueId();
@@ -1063,6 +1078,12 @@ public final class ProfileManager {
     }
 
     // a null cause means the caller has already asked other plugins
+    /** Take a player who accepted an invite to the coop; the switch cooldown doesn't hold them back. */
+    public CompletableFuture<Boolean> switchToJoined(Player player, UUID coop) {
+        lastSwitch.remove(player.getUniqueId());
+        return switchProfile(player, coop);
+    }
+
     private CompletableFuture<Boolean> switchProfile(Player player, UUID targetId, boolean announceNewIsland,
                                                      @Nullable ProfilePreSwitchEvent.Cause cause) {
         UUID uuid = player.getUniqueId();
@@ -1607,9 +1628,15 @@ public final class ProfileManager {
             return KickResult.refused(new Reason("coop.errors.kick-self"));
         }
         long now = System.currentTimeMillis();
-        int others = active.memberCount() - 1;
+        ProfileMember voter = active.member(actor.getUniqueId());
+        if (!rules.mayVote(voter, target, now)) {
+            return KickResult.refused(new Reason("coop.errors.vote-too-new", "player", target.name(),
+                    "days", String.valueOf(CoopRules.days(rules.voterMillis()))));
+        }
+        java.util.Set<UUID> voters = active.members().stream().filter(member -> rules.mayVote(member, target, now))
+                .map(ProfileMember::uuid).collect(java.util.stream.Collectors.toSet());
         boolean inactive = rules.inactive(lastSeen(target, now), now);
-        switch (rules.step(others, target.role() == IslandRole.OWNER, inactive)) {
+        switch (rules.step(voters.size(), target.role() == IslandRole.OWNER, inactive)) {
             case TWO_PLAYERS_ACTIVE -> {
                 return KickResult.refused(rules.inactiveMillis() == 0
                         ? new Reason("coop.errors.kick-two-players-never")
@@ -1630,15 +1657,15 @@ public final class ProfileManager {
         if (!storage.addKickVote(active.id(), target.uuid(), actor.getUniqueId(), now)) {
             return KickResult.refused(new Reason("profile.errors.storage"));
         }
-        int needed = rules.votesNeeded(others);
+        int needed = rules.votesNeeded(voters.size());
         int votes = (int) storage.getKickVotes(active.id(), target.uuid(), now - rules.voteMillis()).stream()
-                .filter(voter -> active.isMember(voter) && !voter.equals(target.uuid())).count();
+                .filter(voters::contains).count();
         if (votes >= needed) {
             return KickResult.of(remove(active, target, CoopMemberRemoveEvent.Cause.VOTE_KICK, null, rules));
         }
         for (ProfileMember member : active.members()) {
             Player online = Bukkit.getPlayer(member.uuid());
-            if (online != null && !online.equals(actor) && !member.uuid().equals(target.uuid())) {
+            if (online != null && !online.equals(actor) && voters.contains(member.uuid())) {
                 plugin.messages().send(online, "coop.vote-called", "voter", actor.getName(), "player", target.name(),
                         "votes", String.valueOf(votes), "needed", String.valueOf(needed));
             }
@@ -1699,6 +1726,8 @@ public final class ProfileManager {
         record.getAsBoolean();
         if (rules.forfeit()) {
             storage.removeCoopPayout(uuid, coop.id());   // one or the other, never both
+        } else {
+            dropForfeit(coop.id(), uuid);
         }
         coop.removeMember(uuid);
         storage.clearKickVotes(coop.id(), uuid);
@@ -1721,10 +1750,14 @@ public final class ProfileManager {
     }
 
     private void undoRecord(UUID coop, UUID member, CoopRules rules) {
-        if (!rules.forfeit()) {
+        if (rules.forfeit()) {
+            dropForfeit(coop, member);
+        } else {
             storage.removeCoopPayout(member, coop);
-            return;
         }
+    }
+
+    private void dropForfeit(UUID coop, UUID member) {
         try {
             storage.removeForfeit(coop, member);
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
@@ -1884,7 +1917,19 @@ public final class ProfileManager {
             landing = owned.size() < max ? createDefaultProfile(online).id() : owned.get(0).id();
         }
         switchProfile(online, landing, true, ProfilePreSwitchEvent.Cause.COOP_REMOVED).whenComplete((ok, error) -> {
+            if (error == null) {
+                // other servers may change what they left there from now on
+                plugin.eco().transiently(com.mystipixel.royalskyblock.hooks.EcoProfileBridge
+                        .shadowUuid(player, profileId), () -> {
+                });
+            }
             if (error != null && online.isOnline()) {
+                if (online.isDead()) {
+                    // for as long as they stay on the death screen
+                    Bukkit.getScheduler().runTaskLater(plugin,
+                            () -> moveOffProfileIfActive(player, profileId, attempt), 20L);
+                    return;
+                }
                 if (mayPass(error) && attempt < BANK_BUSY_RETRIES) {
                     // a bank write of theirs is still in flight, or they are dead: try again shortly instead of kicking them
                     Bukkit.getScheduler().runTaskLater(plugin,
@@ -1944,6 +1989,9 @@ public final class ProfileManager {
             return;
         }
         Profile here = getProfile(current);
+        if (here != null && !here.isMember(uuid)) {
+            return;   // on their way off a coop they lost: it would land there; delivered after the switch
+        }
         if (here != null && here.gamemode() == Gamemode.IRONMAN) {
             // coop coins and items would be outside help, which Ironman forbids; they stay owed until the player
             // is on another profile

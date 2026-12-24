@@ -353,13 +353,15 @@ public final class BankService {
         if (vault == null || !vault.isReady() || !vault.perProfile()) {
             return 0;
         }
-        OfflinePlayer from = Bukkit.getOfflinePlayer(shadow);
-        double amount = vault.balance(from);
-        if (!Double.isFinite(amount) || amount <= 0) {
-            return 0;
-        }
-        if (!vault.withdraw(from, amount)) {
-            return -1;
+        double[] moved = {-1};
+        plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
+        return moved[0];
+    }
+
+    private double movePurse(Player to, OfflinePlayer from) {
+        double amount = takePurse(from);
+        if (amount <= 0) {
+            return amount;
         }
         if (!vault.deposit(to, amount)) {
             if (!vault.deposit(from, amount)) {
@@ -370,6 +372,29 @@ public final class BankService {
         }
         audit.paidOut(to.getUniqueId(), to.getName(), amount);
         return amount;
+    }
+
+    // Empties a purse and returns what was in it, or -1 if the economy refused. Whole cents only: a balance
+    // kept with more digits than a double holds reads slightly high, and asking for that much is refused.
+    private double takePurse(OfflinePlayer purse) {
+        double balance = vault.balance(purse);
+        if (!Double.isFinite(balance) || balance <= 0) {
+            return 0;
+        }
+        double amount = BigDecimal.valueOf(balance).setScale(2, RoundingMode.DOWN).doubleValue();
+        if (amount <= 0) {
+            return 0;
+        }
+        if (vault.withdraw(purse, amount)) {
+            return amount;
+        }
+        double less = Math.nextDown(amount);
+        if (vault.withdraw(purse, less)) {
+            return less;
+        }
+        plugin.getLogger().warning("The economy refused to empty the purse of former coop profile " + purse.getUniqueId()
+                + " (" + money(amount) + "); it stays there and is tried again.");
+        return -1;
     }
 
     /** Delete the savings and the purse a former coop member left behind and nobody claimed. */
@@ -383,11 +408,7 @@ public final class BankService {
             }
         }
         if (vault != null && vault.isReady() && vault.perProfile()) {
-            OfflinePlayer purse = Bukkit.getOfflinePlayer(shadow);
-            double amount = vault.balance(purse);
-            if (Double.isFinite(amount) && amount > 0) {
-                vault.withdraw(purse, amount);
-            }
+            plugin.eco().transiently(shadow, () -> takePurse(Bukkit.getOfflinePlayer(shadow)));
         }
     }
 

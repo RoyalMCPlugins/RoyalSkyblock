@@ -157,8 +157,12 @@ public interface Storage {
     /** Every forfeit whose time ran out by {@code now}. */
     List<CoopForfeit> getExpiredForfeits(long now);
 
-    /** Reserves a forfeit for one member; false when it is gone or someone else has it. */
-    boolean claimForfeit(UUID profileId, UUID member, UUID claimer);
+    /**
+     * Reserves a forfeit for one member; false when it is gone or someone else has it.
+     *
+     * @param gone an earlier claimer who is no longer on the coop, whose reservation no longer counts
+     */
+    boolean claimForfeit(UUID profileId, UUID member, UUID claimer, @Nullable UUID gone);
 
     /** @return true when this call removed it, false when there was none. Throws {@link StorageException}. */
     boolean removeForfeit(UUID profileId, UUID member);
@@ -178,6 +182,14 @@ public interface Storage {
      */
     default long lastSeen(UUID player) {
         return 0L;
+    }
+
+    /**
+     * Whether another server has the player online with this profile active, so what they carry there may
+     * still change. Throws {@link StorageException}.
+     */
+    default boolean playingElsewhere(UUID player, UUID profileId) {
+        return false;
     }
 
     enum ReserveResult { RESERVED, TIER_CHANGED, IN_PROGRESS, FAILED }

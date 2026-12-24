@@ -1348,9 +1348,10 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
-    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer) {
+    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer, @Nullable UUID gone) {
         if (update("claim what " + member + " left on coop " + profileId, "UPDATE coop_forfeits SET claimed_by = ?"
-                + " WHERE profile_id = ? AND player_uuid = ? AND claimed_by = ''", claimer, profileId, member) > 0) {
+                + " WHERE profile_id = ? AND player_uuid = ? AND (claimed_by = '' OR claimed_by = ?)", claimer, profileId,
+                member, gone != null ? gone : "") > 0) {
             return true;
         }
         // theirs already, from a claim that didn't fit in one go
@@ -1407,6 +1408,16 @@ public final class SqlStorage implements Storage {
             }
         } catch (SQLException e) {
             throw new StorageException("Could not read when " + player + " was last online: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean playingElsewhere(UUID player, UUID profileId) {
+        try {
+            return handoff.check(player).status() == PlayerHandoff.Status.ACTIVE_ELSEWHERE
+                    && profileId.equals(getActiveProfile(player));
+        } catch (SQLException e) {
+            throw new StorageException("Could not check where " + player + " is online: " + e.getMessage(), e);
         }
     }
 

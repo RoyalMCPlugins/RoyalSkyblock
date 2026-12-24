@@ -524,13 +524,16 @@ class SqlStorageSharedTest {
         UUID gone = UUID.randomUUID();
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        assertFalse(a.claimForfeit(coop, gone, first), "nothing recorded yet");
+        assertFalse(a.claimForfeit(coop, gone, first, null), "nothing recorded yet");
         assertTrue(a.addForfeit(new CoopForfeit(coop, gone, "Gone", 10, 500, null)));
         assertEquals(List.of(new CoopForfeit(coop, gone, "Gone", 10, 500, null)), b.getForfeits(coop));
 
-        assertTrue(a.claimForfeit(coop, gone, first));
-        assertFalse(b.claimForfeit(coop, gone, second), "someone else has it");
-        assertTrue(b.claimForfeit(coop, gone, first), "the claimer may finish on another server");
+        assertTrue(a.claimForfeit(coop, gone, first, null));
+        assertFalse(b.claimForfeit(coop, gone, second, null), "someone else has it");
+        assertTrue(b.claimForfeit(coop, gone, first, null), "the claimer may finish on another server");
+
+        assertTrue(b.claimForfeit(coop, gone, second, first), "the first claimer left the coop");
+        assertFalse(a.claimForfeit(coop, gone, first, null));
 
         assertTrue(a.getExpiredForfeits(499).isEmpty());
         assertEquals(1, a.getExpiredForfeits(500).size());
@@ -566,5 +569,13 @@ class SqlStorageSharedTest {
         long before = System.currentTimeMillis();
         b.handoff().markActive(player);
         assertTrue(Math.abs(a.lastSeen(player) - before) < 60_000);
+
+        UUID coop = UUID.randomUUID();
+        assertFalse(a.playingElsewhere(player, coop), "online there, on another profile");
+        b.setActiveProfile(player, coop);
+        assertTrue(a.playingElsewhere(player, coop));
+        assertFalse(b.playingElsewhere(player, coop), "that is this server");
+        b.handoff().markSaved(player);
+        assertFalse(a.playingElsewhere(player, coop), "they quit");
     }
 }

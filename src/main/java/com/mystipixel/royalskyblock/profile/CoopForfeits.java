@@ -88,11 +88,18 @@ public final class CoopForfeits {
         // until the member was moved off the coop their things are still in their hands
         long wait = forfeit.removedAt() + CoopRules.SETTLE_MILLIS - System.currentTimeMillis();
         Player online = Bukkit.getPlayer(former);
-        if (wait > 0 || online != null && coop.id().equals(profiles.loadedActiveProfileId(former))) {
+        if (wait > 0 || online != null && coop.id().equals(profiles.loadedActiveProfileId(former))
+                || online == null && storage.playingElsewhere(former, coop.id())) {
             return new Reason("coop.errors.claim-settling", "seconds", String.valueOf(Math.max(1, (wait + 999) / 1000)));
         }
-        if (!storage.claimForfeit(coop.id(), former, player.getUniqueId())) {
+        UUID earlier = forfeit.claimedBy();
+        if (!storage.claimForfeit(coop.id(), former, player.getUniqueId(),
+                earlier != null && !fresh.isMember(earlier) ? earlier : null)) {
             return new Reason("coop.errors.claimed-by-other", "player", forfeit.name());
+        }
+        Profile reserved = storage.findProfile(coop.id());
+        if (reserved == null || reserved.isMember(former)) {
+            return new Reason("coop.errors.nothing-to-claim", "player", formerMember);   // back since the look above
         }
         boolean all = profiles.handOver(player, coop.id(), former, coop.id(), coop.name(),
                 new ProfileManager.HandOverText("coop.claim.coins", "coop.claim.items", "coop.claim.partial",
@@ -121,6 +128,8 @@ public final class CoopForfeits {
         if (db == null) {
             return;
         }
+        // catches a removal on another server that the roster poll missed
+        profiles.moveOffRemoved();
         db.submit("expired coop forfeits", () -> storage.getExpiredForfeits(System.currentTimeMillis()))
                 .thenAcceptAsync(expired -> expired.forEach(this::expire), db.mainThread());
     }

@@ -660,10 +660,11 @@ public final class EcoStorage implements Storage {
     }
 
     @Override
-    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer) {
+    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer, @Nullable UUID gone) {
         synchronized (indexLock) {
             for (CoopForfeit f : getForfeits(profileId)) {
-                if (f.member().equals(member) && (f.claimedBy() == null || f.claimedBy().equals(claimer))) {
+                if (f.member().equals(member) && (f.claimedBy() == null
+                        || f.claimedBy().equals(claimer) || f.claimedBy().equals(gone))) {
                     return addForfeit(new CoopForfeit(profileId, member, f.name(), f.removedAt(), f.expiresAt(), claimer));
                 }
             }

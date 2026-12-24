@@ -507,7 +507,7 @@ public final class IslandCommand {
             // straight onto the coop
             Profile joined = result.profile();
             plugin.messages().send(player, "coop.accepted-switching", "profile", joined.name());
-            plugin.profiles().switchProfile(player, joined.id()).whenComplete((ok, error) -> onMain(() -> {
+            plugin.profiles().switchToJoined(player, joined.id()).whenComplete((ok, error) -> onMain(() -> {
                 if (error != null) {
                     plugin.messages().send(player, "profile.switch-failed", "error", rootMessage(error));
                 }

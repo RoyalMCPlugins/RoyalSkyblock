@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CoopRulesTest {
 
     private static CoopRules rules(int percent, long inactiveMillis) {
-        return new CoopRules(true, 1, true, percent, 1, inactiveMillis);
+        return new CoopRules(true, 1, true, percent, 1, 100, inactiveMillis);
     }
 
     @Test
@@ -57,6 +57,17 @@ class CoopRulesTest {
         assertEquals(CoopRules.Step.OWNER_ACTIVE, rules(100, 10).step(3, true, false));
         assertEquals(CoopRules.Step.VOTE, rules(100, 10).step(3, true, true));
         assertEquals(CoopRules.Step.VOTE, rules(100, 10).step(3, false, false));
+    }
+
+    @Test
+    void aNewcomerHasNoSayAboutSomeoneWhoWasThereFirst() {
+        ProfileMember target = new ProfileMember(UUID.randomUUID(), "Target", IslandRole.MEMBER, 1_000);
+        ProfileMember older = new ProfileMember(UUID.randomUUID(), "Older", IslandRole.OWNER, 500);
+        ProfileMember alt = new ProfileMember(UUID.randomUUID(), "Alt", IslandRole.MEMBER, 2_000);
+        assertTrue(rules(100, 0).mayVote(older, target, 2_001));
+        assertFalse(rules(100, 0).mayVote(alt, target, 2_099));
+        assertTrue(rules(100, 0).mayVote(alt, target, 2_100));
+        assertFalse(rules(100, 0).mayVote(target, target, 9_999));
     }
 
     @Test
