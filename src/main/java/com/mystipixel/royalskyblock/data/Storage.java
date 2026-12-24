@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankTxn;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -12,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -136,13 +138,47 @@ public interface Storage {
      * Record that {@code player} is owed what they had on {@code fromProfile} (their personal bank
      * savings and the items they carried) after leaving or being kicked from that coop. Their
      * {@code profile_data} row and bank account there are kept until the payout is delivered.
+     *
+     * @return false when it could not be recorded, so the member must not be removed
      */
-    void addCoopPayout(UUID player, UUID fromProfile);
+    boolean addCoopPayout(UUID player, UUID fromProfile);
 
     /** Coop profiles {@code player} is still owed a payout from. */
     List<UUID> getCoopPayouts(UUID player);
 
     void removeCoopPayout(UUID player, UUID fromProfile);
+
+    /** Records what a removed member left with the coop, replacing an older record. False when it failed. */
+    boolean addForfeit(CoopForfeit forfeit);
+
+    /** Everything left behind on a coop, expired records included. Throws {@link StorageException}. */
+    List<CoopForfeit> getForfeits(UUID profileId);
+
+    /** Every forfeit whose time ran out by {@code now}. */
+    List<CoopForfeit> getExpiredForfeits(long now);
+
+    /** Reserves a forfeit for one member; false when it is gone or someone else has it. */
+    boolean claimForfeit(UUID profileId, UUID member, UUID claimer);
+
+    /** @return true when this call removed it, false when there was none. Throws {@link StorageException}. */
+    boolean removeForfeit(UUID profileId, UUID member);
+
+    /** A member's vote to remove {@code target}, replacing their older one. False when it failed. */
+    boolean addKickVote(UUID profileId, UUID target, UUID voter, long at);
+
+    /** Who voted to remove {@code target} since {@code since}. Throws {@link StorageException}. */
+    Set<UUID> getKickVotes(UUID profileId, UUID target, long since);
+
+    /** Drops every vote against and by a member who is gone. */
+    void clearKickVotes(UUID profileId, UUID member);
+
+    /**
+     * When any server sharing this store last had the player online, in epoch milliseconds; 0 when the store
+     * doesn't record that. Throws {@link StorageException}.
+     */
+    default long lastSeen(UUID player) {
+        return 0L;
+    }
 
     enum ReserveResult { RESERVED, TIER_CHANGED, IN_PROGRESS, FAILED }
 

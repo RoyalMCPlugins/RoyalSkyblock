@@ -233,6 +233,35 @@ coop:
   # How long a coop invite stays valid before it expires.
   invite-timeout-seconds: 60
 
+  # What happens to the things of a member who leaves or is removed: the items they carried on the coop,
+  # their personal bank savings there, and their purse there (with an economy that keeps one per profile,
+  # such as EcoBits). Levels, skills and other progression always stay with the coop profile.
+  leaving:
+    #   payout   They get everything on one of their other profiles. Default.
+    #   forfeit  Hypixel style: it all stays with the coop. The members who remain can take it with
+    #            /is claim <player> until claim-hours have passed, then it is deleted. If the player is
+    #            invited back before anyone claimed it, it is theirs again. Best together with
+    #            kick.mode: vote, or an owner can kick a member to take their things.
+    # Deleting a coop profile always pays its members out.
+    settlement: payout
+    # forfeit only: hours the remaining members have to claim.
+    claim-hours: 36
+
+  # Who decides that a member has to go.
+  kick:
+    #   owner  The owner removes anyone, a co-owner removes members. Default.
+    #   vote   Hypixel style: any member votes with /is kick <player> while on the coop profile, and the
+    #          player is removed once enough of the others agree. Nobody can kick alone.
+    mode: owner
+    # vote only: share (%) of the other members that has to agree. It always takes at least two of them.
+    vote-percent: 100
+    # vote only: hours a vote counts before it lapses.
+    vote-hours: 72
+    # vote only: in a two-player coop there is nobody to vote with, so one may remove the other after this
+    # many days offline. An owner can only be voted out after the same time; the longest-serving co-owner
+    # (else member) then becomes the owner. 0 = never.
+    inactive-days: 35
+
   # Shared coop bank, part of the built-in bank: levels, max balance and interest come from bank.yml,
   # and money moves through your Vault economy. Needs Vault.
   bank:

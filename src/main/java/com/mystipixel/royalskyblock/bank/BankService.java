@@ -7,7 +7,9 @@ import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalcommon.storage.DbExecutor;
+import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
@@ -340,6 +342,53 @@ public final class BankService {
         }
         audit.paidOut(purse.getUniqueId(), purse.getName(), amount);
         return amount;
+    }
+
+    /**
+     * Move the purse a player had on a profile they are no longer on to {@code to}. Only an economy with a
+     * purse per profile has one; with any other the player still has all their money. Returns the amount
+     * moved, or -1 if it couldn't be moved (it is still where it was).
+     */
+    public double payOutPurse(Player to, UUID shadow) {
+        if (vault == null || !vault.isReady() || !vault.perProfile()) {
+            return 0;
+        }
+        OfflinePlayer from = Bukkit.getOfflinePlayer(shadow);
+        double amount = vault.balance(from);
+        if (!Double.isFinite(amount) || amount <= 0) {
+            return 0;
+        }
+        if (!vault.withdraw(from, amount)) {
+            return -1;
+        }
+        if (!vault.deposit(to, amount)) {
+            if (!vault.deposit(from, amount)) {
+                plugin.getLogger().severe("The purse of " + money(amount) + " from a former coop profile was refused by "
+                        + to.getName() + "'s purse (" + to.getUniqueId() + ") and could not be put back: credit it by hand.");
+            }
+            return -1;
+        }
+        audit.paidOut(to.getUniqueId(), to.getName(), amount);
+        return amount;
+    }
+
+    /** Delete the savings and the purse a former coop member left behind and nobody claimed. */
+    public void discard(String id, UUID shadow) {
+        if (account(id).balance() > 0) {
+            String note = note("forfeit-expired");
+            BankOutcome outcome = transactNow(id, locked -> locked.balance() <= 0 ? BankOutcome.refuse(locked, null)
+                    : BankOutcome.write(locked.withBalance(0.0), "FORFEIT_EXPIRED", round(locked.balance()), note));
+            if (outcome.failed()) {
+                plugin.getLogger().warning("Could not empty the bank account " + id + " a former coop member left behind.");
+            }
+        }
+        if (vault != null && vault.isReady() && vault.perProfile()) {
+            OfflinePlayer purse = Bukkit.getOfflinePlayer(shadow);
+            double amount = vault.balance(purse);
+            if (Double.isFinite(amount) && amount > 0) {
+                vault.withdraw(purse, amount);
+            }
+        }
     }
 
     public CompletableFuture<Reason> withdraw(Player purse, String id, double amount) {

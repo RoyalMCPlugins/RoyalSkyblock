@@ -6,6 +6,7 @@ import com.mystipixel.royalskyblock.bank.BankTxn;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.Gamemode;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -27,7 +28,11 @@ import java.util.LinkedHashSet;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.function.Consumer;
 
 /**
  * {@link Storage} on eco's data layer ({@code storage.type: ECO}): islands, profiles, rosters and
@@ -70,6 +75,8 @@ public final class EcoStorage implements Storage {
     private final PersistentDataKey<List<String>> memberOfKey;  // on rsb-player:<player>
     private final PersistentDataKey<List<String>> payoutKey;    // on rsb-player:<player>
     private final PersistentDataKey<String> lastResetKey;       // on rsb-player:<player>, epoch millis
+    private final PersistentDataKey<List<String>> forfeitKey;   // on the server profile, as is the next
+    private final PersistentDataKey<List<String>> kickVoteKey;
 
     // full scans, on the server profile (nil UUID) so every node shares one list
     private final PersistentDataKey<List<String>> islandIndexKey;
@@ -96,6 +103,8 @@ public final class EcoStorage implements Storage {
         this.memberOfKey = stringList("member_profiles");
         this.payoutKey = stringList("coop_payouts");
         this.lastResetKey = string("last_island_reset");
+        this.forfeitKey = stringList("coop_forfeits");
+        this.kickVoteKey = stringList("coop_kick_votes");
 
         this.islandIndexKey = stringList("island_index");
         this.pendingIndexKey = stringList("pending_index");
@@ -497,6 +506,7 @@ public final class EcoStorage implements Storage {
             }
             removeFromIndex(ownedKey, derived("rsb-player", profile.owner().toString()), id.toString());
         }
+        changeIndex(kickVoteKey, rows -> rows.removeIf(row -> row.startsWith(id + ";")));
         write(id, profileKey, Configs.empty());
         write(id, islandOfKey, "");
         return true;
@@ -582,8 +592,9 @@ public final class EcoStorage implements Storage {
     }
 
     @Override
-    public void addCoopPayout(UUID player, UUID fromProfile) {
+    public boolean addCoopPayout(UUID player, UUID fromProfile) {
         addToIndex(payoutKey, derived("rsb-player", player.toString()), fromProfile.toString());
+        return true;
     }
 
     @Override
@@ -598,6 +609,115 @@ public final class EcoStorage implements Storage {
     @Override
     public void removeCoopPayout(UUID player, UUID fromProfile) {
         removeFromIndex(payoutKey, derived("rsb-player", player.toString()), fromProfile.toString());
+    }
+
+    // One list each on the server profile: a handful of entries, and eco storage is for one server.
+
+    @Override
+    public boolean addForfeit(CoopForfeit f) {
+        changeIndex(forfeitKey, rows -> {
+            rows.removeIf(row -> isForfeit(row, f.profileId(), f.member()));
+            rows.add(writeForfeit(f));
+        });
+        return true;
+    }
+
+    // profile;member;name;removedAt;expiresAt;claimedBy (a name is [A-Za-z0-9_])
+    static String writeForfeit(CoopForfeit f) {
+        return String.join(";", f.profileId().toString(), f.member().toString(), f.name(),
+                Long.toString(f.removedAt()), Long.toString(f.expiresAt()),
+                f.claimedBy() != null ? f.claimedBy().toString() : "");
+    }
+
+    static @Nullable CoopForfeit readForfeit(String row) {
+        String[] parts = row.split(";", -1);
+        try {
+            return parts.length != 6 ? null : new CoopForfeit(UUID.fromString(parts[0]), UUID.fromString(parts[1]),
+                    parts[2], Long.parseLong(parts[3]), Long.parseLong(parts[4]),
+                    parts[5].isEmpty() ? null : UUID.fromString(parts[5]));
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    private static boolean isForfeit(String row, UUID profileId, UUID member) {
+        return row.startsWith(profileId + ";" + member + ";");
+    }
+
+    private List<CoopForfeit> forfeits(Predicate<CoopForfeit> wanted) {
+        return readIndex(forfeitKey).stream().map(EcoStorage::readForfeit)
+                .filter(f -> f != null && wanted.test(f)).toList();
+    }
+
+    @Override
+    public List<CoopForfeit> getForfeits(UUID profileId) {
+        return forfeits(f -> f.profileId().equals(profileId));
+    }
+
+    @Override
+    public List<CoopForfeit> getExpiredForfeits(long now) {
+        return forfeits(f -> f.expiresAt() <= now);
+    }
+
+    @Override
+    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer) {
+        synchronized (indexLock) {
+            for (CoopForfeit f : getForfeits(profileId)) {
+                if (f.member().equals(member) && (f.claimedBy() == null || f.claimedBy().equals(claimer))) {
+                    return addForfeit(new CoopForfeit(profileId, member, f.name(), f.removedAt(), f.expiresAt(), claimer));
+                }
+            }
+            return false;
+        }
+    }
+
+    @Override
+    public boolean removeForfeit(UUID profileId, UUID member) {
+        return changeIndex(forfeitKey, rows -> rows.removeIf(row -> isForfeit(row, profileId, member)));
+    }
+
+    // profile;target;voter;votedAt
+    @Override
+    public boolean addKickVote(UUID profileId, UUID target, UUID voter, long at) {
+        String vote = profileId + ";" + target + ";" + voter + ";";
+        changeIndex(kickVoteKey, rows -> {
+            rows.removeIf(row -> row.startsWith(vote));
+            rows.add(vote + at);
+        });
+        return true;
+    }
+
+    @Override
+    public Set<UUID> getKickVotes(UUID profileId, UUID target, long since) {
+        Set<UUID> out = new HashSet<>();
+        for (String row : readIndex(kickVoteKey)) {
+            String[] parts = row.split(";", -1);
+            if (parts.length == 4 && parts[0].equals(profileId.toString()) && parts[1].equals(target.toString())
+                    && parseLong(parts[3]) >= since) {
+                out.add(uuid(parts[2]));
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public void clearKickVotes(UUID profileId, UUID member) {
+        changeIndex(kickVoteKey, rows -> rows.removeIf(row -> row.startsWith(profileId + ";")
+                && row.contains(";" + member + ";")));
+    }
+
+    // whether the change altered the list
+    private boolean changeIndex(PersistentDataKey<List<String>> key, Consumer<List<String>> change) {
+        synchronized (indexLock) {
+            List<String> before = readIndex(key);
+            List<String> updated = new ArrayList<>(before);
+            change.accept(updated);
+            if (updated.equals(before)) {
+                return false;
+            }
+            writeIndex(key, updated);
+            return true;
+        }
     }
 
     static UUID profileDataUuid(UUID profileId, UUID playerUuid) {

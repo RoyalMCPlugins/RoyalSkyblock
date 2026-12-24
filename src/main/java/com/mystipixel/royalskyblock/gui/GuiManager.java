@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.gui;
 
 import com.willfp.eco.core.gui.menu.Menu;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.command.IslandCommand;
 import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankLevel;
 import com.mystipixel.royalskyblock.bank.BankService;
@@ -874,17 +875,10 @@ public final class GuiManager implements Listener {
 
         int kick = place(canvas, text.slot("buttons.kick"), button(text, "buttons.kick", "lore", ph));
         onClick(canvas, kick, (viewer, right) -> {
-            Player online = Bukkit.getPlayerExact(target.name());
-            Reason error = plugin.profiles().kick(viewer, target.name());
-            if (error != null) {
-                plugin.messages().send(viewer, "coop.kick-error", "error", plugin.messages().raw(error));
-                open(viewer, COOP_MEMBER, target.name());
-            } else {
-                plugin.messages().send(viewer, "coop.kicked", "player", target.name());
-                if (online != null) {
-                    plugin.messages().send(online, "coop.you-were-kicked");
-                }
+            if (IslandCommand.kickMember(plugin, viewer, target.name())) {
                 open(viewer, COOP);
+            } else {
+                open(viewer, COOP_MEMBER, target.name());
             }
         });
     }

@@ -3,6 +3,7 @@ package com.mystipixel.royalskyblock.data;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.Gamemode;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -26,7 +27,9 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.time.Duration;
 import java.util.logging.Level;
@@ -44,7 +47,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 2;
+    static final int SCHEMA_VERSION = 3;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -145,6 +148,9 @@ public final class SqlStorage implements Storage {
             if (from < 2) {
                 addColumnIfMissing(c, "player_state", "last_reset",
                         (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL DEFAULT 0");
+            }
+            if (from < 3) {
+                createCoopRuleTables(c);
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -274,6 +280,21 @@ public final class SqlStorage implements Storage {
         // raised by every write, so other servers sharing the database notice the row changed
         addColumnIfMissing(c, "islands", "version", big + " NOT NULL DEFAULT 0");
         addColumnIfMissing(c, "profiles", "version", big + " NOT NULL DEFAULT 0");
+    }
+
+    private void createCoopRuleTables(Connection c) throws SQLException {
+        String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String time = (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL";
+        try (Statement s = c.createStatement()) {
+            // what removed members left with their coop (coop.leaving.settlement: forfeit)
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_forfeits (profile_id " + id + ", player_uuid " + id
+                    + ", name " + (mysql() ? "VARCHAR(32)" : "TEXT") + " NOT NULL, removed_at " + time
+                    + ", expires_at " + time + ", claimed_by " + id + " DEFAULT '', PRIMARY KEY (profile_id, player_uuid))");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_kick_votes (profile_id " + id + ", target_uuid " + id
+                    + ", voter_uuid " + id + ", voted_at " + time
+                    + ", PRIMARY KEY (profile_id, target_uuid, voter_uuid))");
+        }
+        createIndexIfMissing(c, "idx_coop_forfeits_expires", "coop_forfeits", "expires_at");
     }
 
     // ADD COLUMN unless the metadata says it exists. Throws: a half-migrated schema breaks every read, and the
@@ -884,6 +905,10 @@ public final class SqlStorage implements Storage {
                     st.setString(2, id.toString());
                     st.executeUpdate();
                 }
+                try (PreparedStatement st = c.prepareStatement("DELETE FROM coop_kick_votes WHERE profile_id = ?")) {
+                    st.setString(1, id.toString());
+                    st.executeUpdate();
+                }
                 try (PreparedStatement st = c.prepareStatement("DELETE FROM profiles WHERE id = ?")) {
                     st.setString(1, id.toString());
                     st.executeUpdate();
@@ -1268,15 +1293,141 @@ public final class SqlStorage implements Storage {
     }
 
     /** Record a coop payout owed to a player who left or was kicked; see {@link Storage#addCoopPayout}. */
-    public void addCoopPayout(UUID player, UUID fromProfile) {
+    @Override
+    public boolean addCoopPayout(UUID player, UUID fromProfile) {
         String sql = (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE")
                 + " INTO coop_payouts (player_uuid, profile_id) VALUES (?, ?)";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, player.toString());
             st.setString(2, fromProfile.toString());
             st.executeUpdate();
+            return true;
         } catch (SQLException e) {
             logger.severe("Could not record coop payout " + fromProfile + " -> " + player + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
+    public boolean addForfeit(CoopForfeit f) {
+        String columns = "(profile_id, player_uuid, name, removed_at, expires_at, claimed_by) VALUES (?,?,?,?,?,'')";
+        return update("record what " + f.member() + " left on coop " + f.profileId(),
+                "REPLACE INTO coop_forfeits " + columns,
+                f.profileId(), f.member(), f.name(), f.removedAt(), f.expiresAt()) > 0;
+    }
+
+    private static final String FORFEIT_COLUMNS = "profile_id, player_uuid, name, removed_at, expires_at, claimed_by";
+
+    @Override
+    public List<CoopForfeit> getForfeits(UUID profileId) {
+        return queryForfeits("profile_id = ? ORDER BY removed_at", profileId);
+    }
+
+    @Override
+    public List<CoopForfeit> getExpiredForfeits(long now) {
+        return queryForfeits("expires_at <= ?", now);
+    }
+
+    private List<CoopForfeit> queryForfeits(String where, Object param) {
+        List<CoopForfeit> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT " + FORFEIT_COLUMNS + " FROM coop_forfeits WHERE " + where)) {
+            bind(st, param);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    String claimedBy = rs.getString(6);
+                    out.add(new CoopForfeit(UUID.fromString(rs.getString(1)), UUID.fromString(rs.getString(2)),
+                            rs.getString(3), rs.getLong(4), rs.getLong(5),
+                            claimedBy.isEmpty() ? null : UUID.fromString(claimedBy)));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read coop forfeits: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean claimForfeit(UUID profileId, UUID member, UUID claimer) {
+        if (update("claim what " + member + " left on coop " + profileId, "UPDATE coop_forfeits SET claimed_by = ?"
+                + " WHERE profile_id = ? AND player_uuid = ? AND claimed_by = ''", claimer, profileId, member) > 0) {
+            return true;
+        }
+        // theirs already, from a claim that didn't fit in one go
+        return getForfeits(profileId).stream()
+                .anyMatch(f -> f.member().equals(member) && claimer.equals(f.claimedBy()));
+    }
+
+    @Override
+    public boolean removeForfeit(UUID profileId, UUID member) {
+        int removed = update("remove what " + member + " left on coop " + profileId,
+                "DELETE FROM coop_forfeits WHERE profile_id = ? AND player_uuid = ?", profileId, member);
+        if (removed < 0) {
+            throw new StorageException("Could not remove the coop forfeit of " + member, null);
+        }
+        return removed > 0;
+    }
+
+    @Override
+    public boolean addKickVote(UUID profileId, UUID target, UUID voter, long at) {
+        return update("record a vote on coop " + profileId, "REPLACE INTO coop_kick_votes"
+                + " (profile_id, target_uuid, voter_uuid, voted_at) VALUES (?,?,?,?)", profileId, target, voter, at) > 0;
+    }
+
+    @Override
+    public Set<UUID> getKickVotes(UUID profileId, UUID target, long since) {
+        Set<UUID> out = new HashSet<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT voter_uuid FROM coop_kick_votes WHERE profile_id = ? AND target_uuid = ? AND voted_at >= ?")) {
+            bind(st, profileId, target, since);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    out.add(UUID.fromString(rs.getString(1)));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read the votes on coop " + profileId + ": " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void clearKickVotes(UUID profileId, UUID member) {
+        update("clear the votes about " + member, "DELETE FROM coop_kick_votes WHERE profile_id = ?"
+                + " AND (target_uuid = ? OR voter_uuid = ?)", profileId, member, member);
+    }
+
+    @Override
+    public long lastSeen(UUID player) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT updated_at FROM " + handoff.table() + " WHERE uuid = ?")) {
+            bind(st, player);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not read when " + player + " was last online: " + e.getMessage(), e);
+        }
+    }
+
+    // rows changed, or -1 when it failed (logged)
+    private int update(String what, String sql, Object... params) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            bind(st, params);
+            return st.executeUpdate();
+        } catch (SQLException e) {
+            logger.severe("Could not " + what + ": " + e.getMessage());
+            return -1;
+        }
+    }
+
+    private static void bind(PreparedStatement st, Object... params) throws SQLException {
+        for (int i = 0; i < params.length; i++) {
+            if (params[i] instanceof Long number) {
+                st.setLong(i + 1, number);
+            } else {
+                st.setString(i + 1, params[i].toString());
+            }
         }
     }
 

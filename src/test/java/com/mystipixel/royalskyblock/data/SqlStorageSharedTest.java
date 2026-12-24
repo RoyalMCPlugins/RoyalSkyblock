@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -513,5 +514,57 @@ class SqlStorageSharedTest {
         a.handoff().markActive(player);
         assertEquals(com.mystipixel.royalcommon.storage.PlayerHandoff.Status.SINGLE_SERVER,
                 open("b").handoff().awaitSaved(player, java.time.Duration.ofSeconds(5)).status());
+    }
+
+    @Test
+    void aForfeitGoesToOneClaimerOnly() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID coop = UUID.randomUUID();
+        UUID gone = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        assertFalse(a.claimForfeit(coop, gone, first), "nothing recorded yet");
+        assertTrue(a.addForfeit(new CoopForfeit(coop, gone, "Gone", 10, 500, null)));
+        assertEquals(List.of(new CoopForfeit(coop, gone, "Gone", 10, 500, null)), b.getForfeits(coop));
+
+        assertTrue(a.claimForfeit(coop, gone, first));
+        assertFalse(b.claimForfeit(coop, gone, second), "someone else has it");
+        assertTrue(b.claimForfeit(coop, gone, first), "the claimer may finish on another server");
+
+        assertTrue(a.getExpiredForfeits(499).isEmpty());
+        assertEquals(1, a.getExpiredForfeits(500).size());
+        assertTrue(a.removeForfeit(coop, gone));
+        assertFalse(b.removeForfeit(coop, gone), "only one server removes it");
+    }
+
+    @Test
+    void kickVotesCountOncePerVoterAndLapse() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID coop = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+        UUID one = UUID.randomUUID();
+        UUID two = UUID.randomUUID();
+        assertTrue(a.addKickVote(coop, target, one, 100));
+        assertTrue(a.addKickVote(coop, target, one, 200));
+        assertTrue(b.addKickVote(coop, target, two, 300));
+        assertEquals(java.util.Set.of(one, two), a.getKickVotes(coop, target, 200));
+        assertEquals(java.util.Set.of(two), a.getKickVotes(coop, target, 201));
+        a.clearKickVotes(coop, two);
+        assertEquals(java.util.Set.of(one), b.getKickVotes(coop, target, 0));
+        a.clearKickVotes(coop, target);
+        assertTrue(b.getKickVotes(coop, target, 0).isEmpty());
+    }
+
+    @Test
+    void lastSeenComesFromAnyServer() throws Exception {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(0, a.lastSeen(player));
+        long before = System.currentTimeMillis();
+        b.handoff().markActive(player);
+        assertTrue(Math.abs(a.lastSeen(player) - before) < 60_000);
     }
 }

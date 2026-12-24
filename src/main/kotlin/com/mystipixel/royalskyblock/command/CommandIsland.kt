@@ -36,7 +36,9 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
         leaf("accept") { s, _ -> handlers.handleAccept(s) }
         leaf("deny") { s, _ -> handlers.handleDeny(s) }
         leaf("decline") { s, _ -> handlers.handleDeny(s) }
-        leaf("leave") { s, _ -> handlers.handleLeave(s) }
+        leaf("leave", complete = { _, args ->
+            if (plugin.profiles().coopRules().forfeit()) firstArg(args, listOf("confirm")) else emptyList()
+        }) { s, a -> handlers.handleLeave(s, a) }
         leaf("members") { s, _ -> handlers.handleMembers(s) }
         leaf("manage") { s, _ -> handlers.handleManage(s) }
         leaf("bank") { s, _ -> handlers.handleBank(s) }
@@ -55,6 +57,7 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin) :
             handlers.handleInvite(s, a)
         }
         leaf("kick", complete = ::otherMembers) { s, a -> handlers.handleKick(s, a) }
+        leaf("claim") { s, a -> handlers.handleClaim(s, a) }
         leaf("transfer", complete = ::otherMembers) { s, a -> handlers.handleTransfer(s, a) }
         leaf("promote", complete = ::otherMembers) { s, a -> handlers.handlePromote(s, a) }
         leaf("demote", complete = ::otherMembers) { s, a -> handlers.handleDemote(s, a) }
