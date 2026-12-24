@@ -1652,6 +1652,8 @@ public final class ProfileManager {
         }
         forgetProfiles(target.getUniqueId());
         notifyJoin(profile, target);
+        Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.CoopMemberJoinEvent(
+                profile.id(), target.getUniqueId(), invite.inviter()));
         return new AcceptResult(profile, null);
     }
 

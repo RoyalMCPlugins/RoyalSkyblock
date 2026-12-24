@@ -510,7 +510,8 @@ public final class UpgradeManager {
 
     // a tier already saved: set it on the cached island and run its effects here
     private void applyTier(Island island, UpgradeDef def, int tier) {
-        island.setUpgradeTier(def.key(), Math.max(tier, island.upgradeTier(def.key())));
+        int before = island.upgradeTier(def.key());
+        island.setUpgradeTier(def.key(), Math.max(tier, before));
         Integer radius = radiusFor(def, tier);
         if (radius != null) {
             island.setRadius(radius);
@@ -519,6 +520,10 @@ public final class UpgradeManager {
         // the new tier may carry a libreforge effect chain, and libreforge caches a player's holders
         refreshHoldersOnIsland(island);
         runUnlockCommands(island, def, tier);
+        if (tier > before) {
+            Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.IslandUpgradeEvent(
+                    island.id(), island.profileId(), def.key(), before, tier));
+        }
     }
 
     // The owner's real player name, or "" if unresolved. Never the profile name: that's a label the

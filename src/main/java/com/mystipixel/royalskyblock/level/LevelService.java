@@ -140,6 +140,7 @@ public final class LevelService {
                 .thenApplyAsync(snaps -> tally(snaps, cx, cz, r))  // heavy sum off the main thread
                 .thenAccept(totals -> runMain(() -> {             // model write and persist back on main
                     double level = config.levelFor(totals.points);
+                    double before = island.level();
                     island.setLevel(level);
                     breakdowns.put(island.id(), totals.counts);
                     lastScan.put(island.id(), nowMillis());
@@ -151,6 +152,10 @@ public final class LevelService {
                     plugin.islands().writeIsland(island,
                             () -> plugin.storage().updateIslandLevel(island.id(), level, rewardLevel));
                     scanning.remove(island.id());
+                    if (level != before) {
+                        Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.IslandLevelChangeEvent(
+                                island.id(), island.profileId(), before, level));
+                    }
                     result.complete(level);
                 }))
                 .exceptionally(error -> {

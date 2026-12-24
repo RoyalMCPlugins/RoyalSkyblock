@@ -1,13 +1,19 @@
 package com.mystipixel.royalskyblock.api;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.listener.ProtectionListener;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -128,7 +134,7 @@ public final class RoyalSkyblockApi {
             return true;   // RoyalSkyblock governs nothing
         }
         World world = Bukkit.getWorld(worldName);
-        com.mystipixel.royalskyblock.island.Island island = plugin.islands().getIslandByWorld(world);
+        Island island = plugin.islands().getIslandByWorld(world);
         if (island == null) {
             return true;
         }
@@ -177,5 +183,58 @@ public final class RoyalSkyblockApi {
         }
         Profile profile = plugin.profiles().cachedProfile(active);
         return profile != null ? profile.gamemode().key() : null;
+    }
+
+    /**
+     * Whether the player may build at a place right now, by the rules the protection itself uses: true outside
+     * island worlds, and inside an island's border for its members on that profile, players the island trusts and
+     * holders of {@code royalskyblock.bypass}. False for offline players. For taking items or using minions ask
+     * {@link #hasIslandRights}, which leaves trusted players out. Main thread.
+     */
+    public static boolean canBuild(UUID player, Location at) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        if (plugin == null || player == null || at == null || at.getWorld() == null) {
+            return true;   // RoyalSkyblock governs nothing
+        }
+        Player online = Bukkit.getPlayer(player);
+        return online == null ? plugin.islands().getIslandByWorld(at.getWorld()) == null
+                : ProtectionListener.canBuildAt(plugin, online, at);
+    }
+
+    /** The island whose world this is, or null for any other world. Main thread; never blocks. */
+    public static IslandInfo islandIn(String worldName) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        World world = plugin == null || worldName == null ? null : Bukkit.getWorld(worldName);
+        return world == null ? null : info(plugin.islands().getIslandByWorld(world));
+    }
+
+    /**
+     * The island of the player's active profile, loaded or not. Null while the profile or the island is still
+     * being read (ask again a moment later), when the profile has none, and for offline players. Never blocks.
+     */
+    public static IslandInfo islandOf(UUID player) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        UUID active = activeProfileId(player);
+        return plugin == null || active == null ? null : info(plugin.islands().peekIslandByProfile(active));
+    }
+
+    /**
+     * Who is on a profile, with their role in lower case ({@code owner}, {@code co_owner}, {@code member}). Empty
+     * when the profile is unknown or not read yet; asking starts the read. Never blocks.
+     */
+    public static Map<UUID, String> membersOf(UUID profileId) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        Profile profile = plugin == null || profileId == null ? null : plugin.profiles().peekProfileOffline(profileId);
+        if (profile == null) {
+            return Map.of();
+        }
+        Map<UUID, String> members = new LinkedHashMap<>();
+        profile.members().forEach(member -> members.put(member.uuid(), member.role().name().toLowerCase(Locale.ROOT)));
+        return members;
+    }
+
+    private static IslandInfo info(Island island) {
+        return island == null ? null : new IslandInfo(island.id(), island.profileId(), island.worldName(),
+                island.radius(), island.level(), Map.copyOf(island.upgrades()));
     }
 }
