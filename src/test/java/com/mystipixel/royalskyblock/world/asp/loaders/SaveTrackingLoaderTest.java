@@ -36,6 +36,18 @@ class SaveTrackingLoaderTest {
         assertNull(loader.outcomeSince("island_a", second), "an older save does not count as a newer one");
     }
 
+    @Test
+    @DisplayName("a save that never reached the loader is a failure, not a success")
+    void missingSaveIsAFailure() throws Exception {
+        SaveTrackingLoader loader = new SaveTrackingLoader(new RsbFileLoader(dir.toFile()));
+        loader.saveWorld("island_a", new byte[]{1});
+        long mark = loader.mark();
+        assertThrows(IOException.class, () -> loader.requireSaved("island_a", mark));
+
+        loader.saveWorld("island_a", new byte[]{2});
+        loader.requireSaved("island_a", mark);
+    }
+
     // RsbFileLoader is final, so the failing case is its own loader
     private static final class FailingLoader implements com.infernalsuite.asp.api.loaders.SlimeLoader {
         private final RsbFileLoader real;

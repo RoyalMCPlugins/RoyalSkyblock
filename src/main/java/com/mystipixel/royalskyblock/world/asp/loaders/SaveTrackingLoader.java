@@ -54,6 +54,20 @@ public final class SaveTrackingLoader implements SlimeLoader, AutoCloseable {
         return outcome != null && outcome.sequence() > mark ? outcome : null;
     }
 
+    /**
+     * Throws unless {@code worldName} was written after {@code mark}. No write at all is a failure too: ASP
+     * only logs it when a world can't be serialized, and never gets as far as the loader.
+     */
+    public void requireSaved(String worldName, long mark) throws IOException {
+        Outcome outcome = outcomeSince(worldName, mark);
+        if (outcome == null) {
+            throw new IOException("nothing was written, see the error logged above");
+        }
+        if (outcome.error() != null) {
+            throw outcome.error();
+        }
+    }
+
     @Override
     public void saveWorld(String worldName, byte[] serializedWorld) throws IOException {
         try {

@@ -277,14 +277,10 @@ public final class AspIslandWorldService implements IslandWorldService {
         long mark = loader.mark();
         try {
             asp.saveWorld(world);
+            loader.requireSaved(world.getName(), mark);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to save island world '" + world.getName() + "': "
                     + e.getMessage(), e);
-        }
-        SaveTrackingLoader.Outcome outcome = loader.outcomeSince(world.getName(), mark);
-        if (outcome != null && outcome.error() != null) {
-            throw new IllegalStateException("Failed to save island world '" + world.getName() + "': "
-                    + outcome.error().getMessage(), outcome.error());
         }
     }
 
