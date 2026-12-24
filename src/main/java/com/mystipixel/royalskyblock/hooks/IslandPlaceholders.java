@@ -1,10 +1,18 @@
 package com.mystipixel.royalskyblock.hooks;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankService;
+import com.mystipixel.royalskyblock.gui.GuiManager;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
+import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
+import com.mystipixel.royalskyblock.upgrade.UpgradeDef;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.entity.Player;
+import org.jetbrains.annotations.Nullable;
 
 import java.text.NumberFormat;
 import java.util.ArrayList;
@@ -37,6 +45,16 @@ import java.util.UUID;
  *   <tr><td>{@code bank}</td><td>personal bank balance, formatted</td></tr>
  *   <tr><td>{@code bank_raw}</td><td>personal bank balance, raw</td></tr>
  *   <tr><td>{@code upgrade_<key>}</td><td>tier of an upgrade (e.g. {@code upgrade_size})</td></tr>
+ *   <tr><td>{@code role}</td><td>role on the active profile (owner / co-owner / member)</td></tr>
+ *   <tr><td>{@code visitors}</td><td>visitors on the player's island right now</td></tr>
+ *   <tr><td>{@code bank_level}</td><td>level of the personal bank</td></tr>
+ *   <tr><td>{@code bank_cap}</td><td>how much the personal bank can hold, formatted</td></tr>
+ *   <tr><td>{@code bank_interest_in}</td><td>time until interest can be claimed, 0 when it can be now,
+ *       empty before the first deposit</td></tr>
+ *   <tr><td>{@code coop_bank}, {@code coop_bank_raw}</td><td>coop bank balance, 0 off a coop profile</td></tr>
+ *   <tr><td>{@code upgrade_<key>_time}</td><td>time left on an upgrade in progress, empty when none is</td></tr>
+ *   <tr><td>{@code top_<n>_name}, {@code top_<n>_level}</td><td>owner and level of the island at place n (1-10);
+ *       needs no player, for holograms</td></tr>
  * </table>
  */
 public final class IslandPlaceholders {
@@ -45,12 +63,31 @@ public final class IslandPlaceholders {
      * Every fixed placeholder id, for front ends that must enumerate (eco registers one object per id).
      * {@code upgrade_<key>} is a prefix, so eco callers use {@link #resolve} for those.
      */
-    public static final List<String> IDS = List.of(
+    public static final List<String> IDS = withTop(List.of(
             "has_island", "on_island", "on_own_island",
             "level", "level_raw", "island_level", "island_level_raw",
             "rank", "size", "radius", "members",
             "profile", "profile_id", "gamemode",
-            "bank", "bank_raw");
+            "bank", "bank_raw", "bank_level", "bank_cap", "bank_interest_in", "coop_bank", "coop_bank_raw",
+            "role", "visitors"));
+
+    // places served by top_<n>_name and top_<n>_level
+    private static final int TOP_PLACES = 10;
+
+    private static List<String> withTop(List<String> ids) {
+        List<String> all = new ArrayList<>(ids);
+        for (int place = 1; place <= TOP_PLACES; place++) {
+            all.add("top_" + place + "_name");
+            all.add("top_" + place + "_level");
+        }
+        return List.copyOf(all);
+    }
+
+    /** One line of the leaderboard as shown by the top placeholders. */
+    record TopEntry(String owner, double level) {
+    }
+
+    private volatile List<TopEntry> top = List.of();
 
     private final RoyalSkyblockPlugin plugin;
 
@@ -74,6 +111,12 @@ public final class IslandPlaceholders {
         }
         this.rankCache = ranks;
         this.ranked = List.copyOf(all);
+        List<TopEntry> entries = new ArrayList<>();
+        for (Island island : all.subList(0, Math.min(TOP_PLACES, all.size()))) {
+            Profile profile = plugin.profiles().peekProfile(island.profileId());
+            entries.add(new TopEntry(profile == null ? "-" : ownerName(profile), island.level()));
+        }
+        this.top = List.copyOf(entries);
     }
 
     /** Every island by level, highest first, as of the last refresh (at most a minute old); empty before the first. */
@@ -83,7 +126,14 @@ public final class IslandPlaceholders {
 
     /** Resolve one placeholder, or null when the id is not one of ours. */
     public String resolve(OfflinePlayer player, String params) {
-        if (player == null || params == null) {
+        if (params == null) {
+            return "";
+        }
+        String place = topPlace(params, top);
+        if (place != null) {
+            return place;
+        }
+        if (player == null) {
             return "";
         }
         UUID uuid = player.getUniqueId();
@@ -158,12 +208,123 @@ public final class IslandPlaceholders {
                 return plugin.bank().money(bankBalance(profileId, uuid));
             case "bank_raw":
                 return String.valueOf(bankBalance(profileId, uuid));
+            case "bank_level": {
+                BankAccount account = account(personal(profileId, uuid));
+                return account != null
+                        ? String.valueOf(plugin.bank().levels().effectiveLevel(account.level()).level()) : "0";
+            }
+            case "bank_cap": {
+                BankAccount account = account(personal(profileId, uuid));
+                return plugin.bank().money(account != null
+                        ? plugin.bank().levels().effectiveLevel(account.level()).maxBalance() : 0);
+            }
+            case "bank_interest_in": {
+                BankAccount account = account(personal(profileId, uuid));
+                // nothing in it yet: the first deposit starts the interest clock
+                return account == null || account.lastInterest() <= 0 && account.balance() <= 0 ? ""
+                        : duration(plugin.bank().interestSecondsRemaining(account));
+            }
+            case "coop_bank":
+                return plugin.bank().money(coopBalance(profile));
+            case "coop_bank_raw":
+                return String.valueOf(coopBalance(profile));
+            case "role":
+                return profile != null && profile.isMember(uuid)
+                        ? plugin.messages().raw("format.role."
+                                + profile.roleOf(uuid).name().toLowerCase(Locale.ROOT).replace('_', '-'))
+                        : "";
+            case "visitors":
+                return String.valueOf(island != null && profile != null ? visitors(island, profile) : 0);
             default:
                 if (params.regionMatches(true, 0, "upgrade_", 0, 8) && island != null) {
+                    // an upgrade whose own key ends in _time keeps its tier
+                    if (params.toLowerCase(Locale.ROOT).endsWith("_time")
+                            && plugin.upgrades().get(params.substring(8)) == null) {
+                        return upgradeTime(island, params.substring(8, params.length() - 5));
+                    }
                     return String.valueOf(island.upgradeTier(params.substring(8)));
                 }
                 return null;
         }
+    }
+
+    // "top_<n>_name" and "top_<n>_level", "-" for a place nobody holds; null for anything else
+    static @Nullable String topPlace(String params, List<TopEntry> top) {
+        String[] parts = params.toLowerCase(Locale.ROOT).split("_");
+        if (parts.length != 3 || !parts[0].equals("top") || !parts[2].equals("name") && !parts[2].equals("level")) {
+            return null;
+        }
+        int place;
+        try {
+            place = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (place < 1 || place > TOP_PLACES) {
+            return null;
+        }
+        if (place > top.size()) {
+            return "-";
+        }
+        TopEntry entry = top.get(place - 1);
+        return parts[2].equals("name") ? entry.owner() : formatWhole(entry.level());
+    }
+
+    private static @Nullable String personal(@Nullable UUID profileId, UUID player) {
+        return profileId == null ? null : BankService.personalId(profileId, player);
+    }
+
+    // null when there is none or it hasn't been read yet
+    private @Nullable BankAccount account(@Nullable String id) {
+        return id != null && plugin.bank().available() ? plugin.bank().peekAccount(id) : null;
+    }
+
+    private String upgradeTime(Island island, String key) {
+        UpgradeDef def = plugin.upgrades().get(key);
+        if (def == null) {
+            return "";
+        }
+        // the island may not have loaded on this server yet, so its timers may not be known here
+        if (plugin.getServer().isPrimaryThread()) {
+            plugin.upgrades().refreshPendingIfStale(island.id());
+        } else if (plugin.isEnabled()) {
+            plugin.getServer().getScheduler().runTask(plugin,
+                    () -> plugin.upgrades().refreshPendingIfStale(island.id()));
+        }
+        PendingUpgrade pending = plugin.upgrades().pendingFor(island, def);
+        return pending == null ? "" : duration(pending.secondsLeft(System.currentTimeMillis()));
+    }
+
+    // the roster keeps the name of an owner who has never joined this server
+    private String ownerName(Profile profile) {
+        String name = plugin.getServer().getOfflinePlayer(profile.owner()).getName();
+        ProfileMember owner = name == null ? profile.member(profile.owner()) : null;
+        return name != null ? name : owner != null && owner.name() != null ? owner.name() : profile.name();
+    }
+
+    private double coopBalance(@Nullable Profile profile) {
+        BankAccount account = profile == null || profile.gamemode() != Gamemode.COOP ? null
+                : account(BankService.coopId(profile.id()));
+        return account != null ? account.balance() : 0.0;
+    }
+
+    private int visitors(Island island, Profile profile) {
+        // not World#getPlayers: scoreboard plugins may ask off the server thread
+        int count = 0;
+        for (Player online : plugin.getServer().getOnlinePlayers()) {
+            if (online.getWorld().getName().equals(island.worldName()) && !profile.isMember(online.getUniqueId())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private String duration(long seconds) {
+        if (seconds <= 0) {
+            return plugin.messages().raw("format.duration.seconds", "value", "0");
+        }
+        return GuiManager.formatDuration(seconds,
+                (unit, value) -> plugin.messages().raw("format.duration." + unit, "value", String.valueOf(value)));
     }
 
     private double bankBalance(UUID profileId, UUID uuid) {

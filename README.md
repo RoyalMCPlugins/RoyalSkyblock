@@ -144,6 +144,20 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |
 
+## Placeholders
+
+`%royalskyblock_<id>%`, through PlaceholderAPI or in any eco config.
+
+| Id | Value |
+|---|---|
+| `level` · `rank` · `size` · `radius` · `members` · `visitors` | The player's island (`level_raw` for the exact number) |
+| `profile` · `profile_id` · `gamemode` · `role` | The active profile |
+| `bank` · `bank_level` · `bank_cap` · `bank_interest_in` | Personal bank (`bank_raw` for the exact number) |
+| `coop_bank` | Coop bank, 0 off a coop profile (`coop_bank_raw`) |
+| `upgrade_<key>` · `upgrade_<key>_time` | Tier of an upgrade, and the time left while one is in progress (PlaceholderAPI only) |
+| `top_<n>_name` · `top_<n>_level` | Leaderboard places 1 to 10, updated every minute. Need no player in PlaceholderAPI, so they work in holograms |
+| `has_island` · `on_island` · `on_own_island` · `island_level` | `true`/`false` checks, and the level of the island the player stands on |
+
 ## Permissions
 
 | Node | Default | Grants |
