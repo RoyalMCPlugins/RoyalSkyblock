@@ -515,7 +515,9 @@ public final class GuiManager implements Listener {
             } else {
                 upgradeResult(viewer, island, def, skip, result);
             }
-            open(viewer, UPGRADES);
+            if (plugin.isEnabled()) {
+                open(viewer, UPGRADES);
+            }
         });
     }
 
@@ -1448,7 +1450,7 @@ public final class GuiManager implements Listener {
     }
 
     private void runNextTick(Runnable runnable) {
-        Bukkit.getScheduler().runTask(plugin, runnable);
+        plugin.reloadSafe().next(runnable);   // a console_command may hand out what the menu just took payment for
     }
 
     // Generated content has no config entry for a sound:, so it uses the menu's sounds.content; a slot

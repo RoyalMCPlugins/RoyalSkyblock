@@ -105,4 +105,18 @@ class ReloadSafeTasksTest {
         tasks.next(() -> ran.add("late"));
         assertEquals(List.of("posted", "refused", "after the bad one", "late"), ran);
     }
+
+    @Test
+    @DisplayName("at disable, an answer that starts another step can be waited for again")
+    void runWaitingKeepsLaterJobs() {
+        ticks.refusing = true;
+        tasks.next(() -> {
+            ran.add("reserved");
+            tasks.next(() -> ran.add("finished"));
+        });
+        tasks.runWaiting();
+        assertEquals("reserved", ran.get(0));
+        tasks.runWaiting();
+        assertEquals(List.of("reserved", "finished"), ran);
+    }
 }

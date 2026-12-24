@@ -1119,9 +1119,8 @@ public final class SqlStorage implements Storage {
                 return true;
             });
         } catch (SQLException e) {
-            logger.severe("Could not finish upgrade " + p.upgradeKey() + " on island " + p.islandId() + ": "
-                    + e.getMessage());
-            return false;
+            throw new StorageException("Could not finish upgrade " + p.upgradeKey() + " on island " + p.islandId()
+                    + ": " + e.getMessage(), e);
         }
     }
 

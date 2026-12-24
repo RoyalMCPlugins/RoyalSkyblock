@@ -188,9 +188,7 @@ public final class BankService {
 
     private void finishOnMain(Runnable task) {
         finishing.add(task);
-        if (plugin.isEnabled()) {
-            plugin.getServer().getScheduler().runTask(plugin, this::runFinished);
-        }
+        plugin.reloadSafe().next(this::runFinished);
     }
 
     private void runFinished() {

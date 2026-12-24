@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
@@ -31,6 +32,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -63,15 +68,22 @@ public final class UpgradeManager {
     private final Map<UUID, Long> pendingFetchedAt = new ConcurrentHashMap<>();
     // islandId:key of kept timers whose track isn't loaded, already logged
     private final Set<String> reportedUnknown = ConcurrentHashMap.newKeySet();
+    // database answers on their way to the main thread, where the purchase is charged or refunded. A lost one
+    // would give a timed tier away: its reservation finishes like a paid one.
+    private final ReloadSafeTasks answers;
+    private final AtomicInteger unanswered = new AtomicInteger();
     // set and cleared on the main thread only
     private volatile boolean ticking;
     // ticks since the last pass; with no timer known to be due, the database is asked only every few seconds
     // (for timers started on other servers)
     private int idleTicks;
     private static final int IDLE_PASS_EVERY = 5;
+    // database steps of the longest purchase (reserve, finish, reread the timers), with one to spare
+    private static final int MAX_STEPS = 4;
 
     public UpgradeManager(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
+        this.answers = new ReloadSafeTasks(plugin);
         reload();
     }
 
@@ -122,6 +134,7 @@ public final class UpgradeManager {
                 return CompletableFuture.failedFuture(e);
             }
         }
+        unanswered.incrementAndGet();
         // handle, not thenApply: a failed future would skip a thenApplyAsync and run its dependents here, on
         // the database thread
         return db.submit(name, work).handleAsync((result, error) -> {
@@ -129,7 +142,38 @@ public final class UpgradeManager {
                 throw error instanceof CompletionException completion ? completion : new CompletionException(error);
             }
             return result;
-        }, db.mainThread());
+        }, answer -> answers.next(() -> {
+            unanswered.decrementAndGet();
+            answer.run();
+        }));
+    }
+
+    /** Goes on with the purchases whose answer a reload cancelled. From createTasks(). */
+    public void resumePurchases() {
+        answers.resume();
+    }
+
+    /**
+     * Waits for purchases still in the database queue and charges, refunds or applies them here. Plugin
+     * disable, main thread, before players and islands are saved.
+     */
+    public void finishPending() {
+        DbExecutor db = plugin.db();
+        // each answer may start the purchase's next step
+        boolean drained = true;
+        for (int step = 0; db != null && drained && step < MAX_STEPS && unanswered.get() > 0; step++) {
+            try {
+                db.submit("finish upgrade purchases", () -> {
+                }).get(15, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                drained = false;
+            } catch (ExecutionException | TimeoutException e) {
+                plugin.getLogger().warning("Upgrade purchases still running at shutdown: " + e);
+                drained = false;
+            }
+            answers.runWaiting();   // also after a timeout: these are reserved and not yet paid
+        }
     }
 
     /** What this player pays now to start {@code tier}, after any mayor discount. Main thread. */
@@ -214,7 +258,15 @@ public final class UpgradeManager {
         }
         Integer radius = radiusFor(def, reservation.targetTier());
         return onDb("finish upgrade", () -> plugin.storage().completePending(reservation, radius))
-                .thenApply(completed -> {
+                .handle((completed, error) -> {
+                    if (error != null) {
+                        // no refund: the paid reservation is still stored, so the tier comes when it runs out
+                        plugin.getLogger().warning("Upgrade " + def.key() + " on island " + island.id()
+                                + " is paid but could not be finished yet; it finishes within a few minutes: "
+                                + error.getMessage());
+                        pending.put(pkey(island.id(), def.key()), reservation);
+                        return PurchaseResult.IN_PROGRESS;
+                    }
                     if (!completed) {
                         plugin.currency().refund(player, price);
                         return PurchaseResult.FAILED;
@@ -306,7 +358,8 @@ public final class UpgradeManager {
         ticking = true;
         Map<String, UpgradeDef> defs = Map.copyOf(upgrades);
         Storage storage = plugin.storage();
-        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack))
+        onDb("finish upgrades", () -> claimDue(storage, now, hosted, defs, this::reportUnknownTrack,
+                e -> plugin.getLogger().severe(e.getMessage())))
                 .whenComplete((completed, error) -> {
                     ticking = false;
                     if (error != null) {
@@ -327,7 +380,8 @@ public final class UpgradeManager {
      * @return the upgrades this call finished
      */
     static List<PendingUpgrade> claimDue(Storage storage, long now, Collection<UUID> hosted,
-                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack) {
+                                        Map<String, UpgradeDef> defs, Consumer<PendingUpgrade> unknownTrack,
+                                        Consumer<StorageException> failed) {
         List<PendingUpgrade> completed = new ArrayList<>();
         for (PendingUpgrade p : storage.duePending(now, hosted)) {
             UpgradeDef def = defs.get(p.upgradeKey());
@@ -335,8 +389,13 @@ public final class UpgradeManager {
                 unknownTrack.accept(p);
                 continue;
             }
-            if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
-                completed.add(p);
+            try {
+                if (storage.completePending(p, radiusFor(def, p.targetTier()))) {
+                    completed.add(p);
+                }
+            } catch (StorageException e) {
+                // its row stays for the next pass; the ones finished above must still be handed out
+                failed.accept(e);
             }
         }
         return completed;

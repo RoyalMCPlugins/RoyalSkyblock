@@ -227,6 +227,7 @@ public interface Storage {
      * Never lowers a tier set higher meanwhile.
      *
      * @return false when the row was already gone, so another server or a skip finished it
+     * @throws StorageException when the store failed; the row is then normally still there
      */
     boolean completePending(PendingUpgrade p, @Nullable Integer radius);
 

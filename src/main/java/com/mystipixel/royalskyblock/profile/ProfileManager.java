@@ -1523,8 +1523,8 @@ public final class ProfileManager {
         Runnable fire = () -> Bukkit.getPluginManager().callEvent(event.get());
         if (Bukkit.isPrimaryThread()) {
             fire.run();
-        } else if (plugin.isEnabled()) {
-            Bukkit.getScheduler().runTask(plugin, fire);
+        } else {
+            plugin.reloadSafe().next(fire);
         }
     }
 
@@ -1539,8 +1539,8 @@ public final class ProfileManager {
         };
         if (Bukkit.isPrimaryThread()) {
             drop.run();
-        } else if (plugin.isEnabled()) {
-            Bukkit.getScheduler().runTask(plugin, drop);
+        } else {
+            plugin.reloadSafe().next(drop);
         }
     }
 
