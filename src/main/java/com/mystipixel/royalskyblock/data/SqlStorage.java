@@ -908,12 +908,12 @@ public final class SqlStorage implements Storage {
                 return false;                               // not on the roster any more: roll back
             }
             setRole(c, profileId, oldOwner, IslandRole.CO_OWNER);
-            try (PreparedStatement st = c.prepareStatement("UPDATE profiles SET owner = ? WHERE id = ?")) {
+            try (PreparedStatement st = c.prepareStatement("UPDATE profiles SET owner = ? WHERE id = ? AND owner = ?")) {
                 st.setString(1, newOwner.toString());
                 st.setString(2, profileId.toString());
-                st.executeUpdate();
+                st.setString(3, oldOwner.toString());
+                return st.executeUpdate() > 0;              // changed hands on another server meanwhile: roll back
             }
-            return true;
         });
     }
 

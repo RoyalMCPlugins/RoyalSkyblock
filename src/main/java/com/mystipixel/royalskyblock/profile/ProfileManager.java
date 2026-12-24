@@ -1995,11 +1995,47 @@ public final class ProfileManager {
         if (active.roleOf(actor.getUniqueId()) != IslandRole.OWNER || !active.owner().equals(actor.getUniqueId())) {
             return new Reason("coop.errors.transfer-not-owner");
         }
+        return transferOwnership(active, targetName);
+    }
+
+    /** A player's active profile and its island as the store has them now. */
+    public record StaffView(Profile profile, @Nullable Island island) {
+    }
+
+    /**
+     * The profile a player is on, online or not, for staff commands. Read fresh and kept out of the caches, which
+     * would go on answering for a player who then switches on another server. Null when they have none, or when
+     * the stored one is a coop they were removed from while offline (their next join moves them off it). Database
+     * thread; throws StorageException.
+     */
+    public @Nullable StaffView staffView(UUID player) {
+        UUID loaded = loadedActiveProfileId(player);
+        UUID active = loaded != null ? loaded : storedActive(player);
+        Profile profile = active == null ? null : storage.findProfile(active);
+        return profile == null || !profile.isMember(player) ? null
+                : new StaffView(profile, storage.getIslandByProfile(active));
+    }
+
+    /** As {@link #transferOwnership(Profile, String)}, for staff, from a roster just read. Main thread. */
+    public @Nullable Reason transferAsStaff(Profile fresh, String targetName) {
+        Profile cached = cachedProfile(fresh.id());
+        if (cached != null) {
+            cached.copyFrom(fresh);
+        }
+        return transferOwnership(cached != null ? cached : fresh, targetName);
+    }
+
+    /** As {@link #transferOwnership(Player, String)}, for whoever owns the coop now, online or not. */
+    private @Nullable Reason transferOwnership(Profile active, String targetName) {
+        if (active.gamemode() != Gamemode.COOP) {
+            return new Reason("coop.errors.not-on-coop");
+        }
+        UUID owner = active.owner();
         ProfileMember target = memberByName(active, targetName);
         if (target == null) {
             return new Reason("coop.errors.no-member", "player", targetName);
         }
-        if (target.uuid().equals(actor.getUniqueId())) {
+        if (target.uuid().equals(owner)) {
             return new Reason("coop.errors.transfer-self");
         }
         // the coop counts towards the new owner's profile cap from now on
@@ -2007,10 +2043,10 @@ public final class ProfileManager {
         if (storage.getProfilesByOwner(target.uuid()).size() >= max) {
             return new Reason("coop.errors.transfer-profile-limit", "max", String.valueOf(max), "player", target.name());
         }
-        ProfileMember self = active.member(actor.getUniqueId());
-        long selfJoined = self != null ? self.joinedAt() : Instant.now().toEpochMilli();
-        return makeOwner(active, target, new ProfileMember(actor.getUniqueId(), actor.getName(), IslandRole.OWNER,
-                selfJoined)) ? null : new Reason("profile.errors.storage");
+        ProfileMember self = active.member(owner);
+        String name = Bukkit.getOfflinePlayer(owner).getName();
+        return makeOwner(active, target, new ProfileMember(owner, name != null || self == null ? name : self.name(),
+                IslandRole.OWNER, self != null ? self.joinedAt() : Instant.now().toEpochMilli())) ? null : new Reason("profile.errors.storage");
     }
 
     private ProfileMember memberByName(Profile profile, String name) {

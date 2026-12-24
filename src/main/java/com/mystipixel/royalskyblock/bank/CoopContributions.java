@@ -1,5 +1,7 @@
 package com.mystipixel.royalskyblock.bank;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -33,8 +35,9 @@ final class CoopContributions {
                         (old, added) -> new Deposit(added.name(), old.amount() + added.amount()));
     }
 
-    // The withdrawer's own deposits are used first, then other members' in the order they first paid in.
-    List<Share> withdrawn(String account, UUID withdrawer, double amount) {
+    // The withdrawer's own deposits are used first, then other members' in the order they first paid in. A null
+    // withdrawer is staff lowering the balance.
+    List<Share> withdrawn(String account, @Nullable UUID withdrawer, double amount) {
         List<Share> shares = new ArrayList<>();
         double remaining = amount;
         LinkedHashMap<UUID, Deposit> deposits = byAccount.get(account);

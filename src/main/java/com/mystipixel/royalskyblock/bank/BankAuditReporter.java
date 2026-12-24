@@ -68,6 +68,18 @@ final class BankAuditReporter {
         report(player, name, "payout", amount, 0.0, false, null, null);
     }
 
+    // staff put the account at another balance; money that appears is incoming from no one
+    void setByStaff(String accountId, UUID player, String name, double change, double balanceAfter) {
+        if (isCoop(accountId)) {
+            // no member's income: what is added is reported when someone withdraws it, like interest
+            if (change < 0) {
+                coopContributions.withdrawn(accountId, null, -change);
+            }
+        } else if (change != 0) {
+            report(player, name, "admin-set", Math.abs(change), balanceAfter, change > 0, null, null);
+        }
+    }
+
     // Coop interest belongs to no member yet; it is reported (incoming, no counterparty) when withdrawn.
     void interest(String accountId, UUID player, String name, double amount, double balanceAfter) {
         if (!isCoop(accountId)) {
