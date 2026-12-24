@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 // Rate limit for on-demand saves. Callers store money elsewhere at once, so a save that waits is a window in
-// which a crash gives items back: a few saves in a row go through, and only a flood waits for the cooldown.
+// which a crash gives items back: the saves of one action go through, and only a flood waits for the cooldown.
 // Whatever can't be saved at once folds into one trailing save, so the newest state is still written. Main
 // thread only.
 final class SaveRequests {

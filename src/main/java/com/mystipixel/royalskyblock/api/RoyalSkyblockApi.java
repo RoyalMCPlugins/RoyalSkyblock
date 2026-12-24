@@ -30,7 +30,7 @@ public final class RoyalSkyblockApi {
      * Save the player's active profile state (inventory, ender chest, XP, health, hunger, eco progression)
      * now instead of waiting for the next autosave or quit, for example after a completed trade. The state
      * is captured on the main thread and written on the storage thread, and never lands over a later save
-     * of the same profile. Several calls in one tick share a save on the next tick. After five saves in quick
+     * of the same profile. Several calls in one tick share a save on the next tick. After 40 saves in quick
      * succession a player gets one a second, holding the newest state, so a caller cannot flood the database.
      *
      * <p>Safe from any thread: off the main thread the save is handed to the main thread.
