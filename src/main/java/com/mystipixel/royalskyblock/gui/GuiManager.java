@@ -749,6 +749,10 @@ public final class GuiManager implements Listener {
         if (island == null) {
             island = listed;
         }
+        if (plugin.islands().isBanned(viewer, island)) {
+            plugin.messages().send(viewer, "visit.banned", "player", ownerName);
+            return;
+        }
         if (!island.isEnabled(IslandSetting.VISITORS_ALLOWED) && !prof.isMember(viewer.getUniqueId())
                 && !viewer.hasPermission("royalskyblock.bypass")) {
             plugin.messages().send(viewer, "visit.private", "player", ownerName);

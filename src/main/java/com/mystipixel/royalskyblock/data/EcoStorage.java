@@ -186,6 +186,7 @@ public final class EcoStorage implements Storage {
                 (float) row.getDouble("home-yaw"), (float) row.getDouble("home-pitch"));
         island.loadSettings(row.getStringOrNull("settings"));
         island.loadGuestHome(row.getStringOrNull("guest-home"));
+        island.loadGuests(row.getStringOrNull("guests"));
         island.loadUpgrades(row.getStringOrNull("upgrades"));
         island.setRewardLevel(row.getInt("reward-level"));
         island.setPerkLevel(row.getInt("perk-level"));
@@ -246,6 +247,7 @@ public final class EcoStorage implements Storage {
         row.set("home-pitch", (double) island.homePitch());
         row.set("settings", island.serializeSettings());
         row.set("guest-home", island.serializeGuestHome());
+        row.set("guests", island.serializeGuests());
         row.set("upgrades", island.serializeUpgrades());
         row.set("reward-level", island.rewardLevel());
         row.set("perk-level", island.perkLevel());
@@ -326,6 +328,11 @@ public final class EcoStorage implements Storage {
     public long updateIslandSetting(UUID id, String settingKey, boolean enabled) {
         return updateIsland(id, island -> island.loadSettings(Island.withSetting(island.serializeSettings(),
                 settingKey, enabled)));
+    }
+
+    @Override
+    public long updateIslandGuest(UUID id, UUID player, Island.@Nullable Guest guest) {
+        return updateIsland(id, island -> island.loadGuests(Island.withGuest(island.serializeGuests(), player, guest)));
     }
 
     @Override

@@ -47,7 +47,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 4;
+    static final int SCHEMA_VERSION = 5;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -154,6 +154,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 4) {
                 addColumnIfMissing(c, "player_state", "paid_level", (mysql() ? "INT" : "INTEGER") + " NOT NULL DEFAULT 0");
+            }
+            if (from < 5) {
+                addColumnIfMissing(c, "islands", "guests", "TEXT");   // null = none; MySQL allows no default here
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -342,7 +345,7 @@ public final class SqlStorage implements Storage {
     // the columns readIsland expects, in one place so every query asks for all of them
     private static final String ISLAND_COLUMNS =
             "id, profile_id, world_name, created_at, radius, level, home_x, home_y, home_z, "
-            + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, version";
+            + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, version, guests";
 
     private @Nullable Island queryIsland(String where, String param) {
         String sql = "SELECT " + ISLAND_COLUMNS + " FROM islands " + where;
@@ -372,6 +375,7 @@ public final class SqlStorage implements Storage {
         island.setPerkLevel(rs.getInt("perk_level"));
         island.setUnloadedAt(rs.getLong("unloaded_at"));
         island.setVersion(rs.getLong("version"));
+        island.loadGuests(rs.getString("guests"));
         return island;
     }
 
@@ -391,8 +395,8 @@ public final class SqlStorage implements Storage {
 
     public boolean insertIsland(Island island) {
         String sql = "INSERT INTO islands (id, profile_id, world_name, created_at, radius, level, home_x, home_y, home_z, "
-                + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, version) "
-                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)";
+                + "home_yaw, home_pitch, settings, guest_home, upgrades, reward_level, perk_level, unloaded_at, guests, version) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, island.id().toString());
             st.setString(2, island.profileId().toString());
@@ -411,6 +415,7 @@ public final class SqlStorage implements Storage {
             st.setInt(15, island.rewardLevel());
             st.setInt(16, island.perkLevel());
             st.setLong(17, island.unloadedAt());
+            st.setString(18, island.serializeGuests());
             st.executeUpdate();
             return true;
         } catch (SQLException e) {
@@ -524,6 +529,11 @@ public final class SqlStorage implements Storage {
     }
 
     // a locked read-modify-write of one serialized map column, so a key set elsewhere meanwhile is kept
+    @Override
+    public long updateIslandGuest(UUID id, UUID player, Island.@Nullable Guest guest) {
+        return mergeIslandColumn(id, "guests", current -> Island.withGuest(current, player, guest), null);
+    }
+
     private long mergeIslandColumn(UUID id, String column, java.util.function.UnaryOperator<String> merge,
                                    @Nullable Integer radius) {
         try {

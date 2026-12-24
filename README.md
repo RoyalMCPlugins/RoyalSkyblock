@@ -129,6 +129,8 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is level [recalc]` · `/is top` | Island level + leaderboard |
 | `/bank` | Your bank (personal, and the coop bank on a coop profile) |
 | `/is setspawn` · `/is setguestspawn` · `/is kickall` | Owner island controls |
+| `/is expel <player>` · `/is ban <player>` · `/is unban <player>` | Send a visitor away, or keep them out |
+| `/is trust <player>` · `/is untrust <player>` · `/is guests` | Let a non-member build while a member is around; list bans and trusted players |
 | `/is delete confirm` | Delete your island (sends you to spawn) |
 
 **Admin** (`royalskyblock.admin`)

@@ -50,6 +50,30 @@ messages:
     # Fills %error% of the failure messages when the island is open on another server sharing the database.
     hosted-elsewhere: "the island is open on server &e%server%&7 right now; join that server, or try again once everyone has left it"
     closed-to-visitors: "&eThis island was closed to visitors, so you were sent to spawn."
+    # /is expel, ban, unban, trust, untrust and guests
+    guests:
+      usage: "&cUsage: &e/is %command% <player>"
+      unknown-player: "&cNobody named &e%player%&c has played here."
+      is-member: "&e%player%&c is a member of this island."
+      not-here: "&e%player%&c isn't on your island on this server."
+      expelled: "&aSent &e%player%&a back to spawn."
+      expelled-you: "&eYou were asked to leave that island."
+      banned: "&aBanned &e%player%&a from your island."
+      banned-you: "&cYou are banned from that island."
+      already-banned: "&e%player%&c is already banned."
+      not-banned: "&e%player%&c isn't banned."
+      unbanned: "&aUnbanned &e%player%&a."
+      trusted: "&aTrusted &e%player%&a: they can build here and open chests, on the profile they are on now."
+      trusted-you: "&e%player%&a trusts you to build on their island."
+      already-trusted: "&e%player%&c is already trusted."
+      not-trusted: "&e%player%&c isn't trusted."
+      untrusted: "&e%player%&a is a normal visitor again."
+      trust-ironman: "&cAn Ironman island can't trust anyone: that would be outside help."
+      trust-disabled: "&cTrusting players is turned off on this server."
+      list-full: "&cThat list is full (%max%). Remove someone first."
+      list-banned: "&cBanned (%count%): &7%players%"
+      list-trusted: "&aTrusted (%count%): &7%players%"
+      none: "nobody"
     host-lost: "&cAnother server took over this island, so you were moved off it. Rejoin it from there."
 
   home:
@@ -60,6 +84,7 @@ messages:
     no-permission: "&cYou don't have permission to visit islands."
     no-target-island: "&c%player% doesn't have an island."
     visiting: "&aVisiting &e%player%&a's island."
+    banned: "&cYou are banned from &e%player%&c's island."
     private: "&e%player%&c's island is private: only members can visit."
     full: "&e%player%&c's island is full: try again later."
     failed: "&cCouldn't take you there: &7%error%"
@@ -347,6 +372,7 @@ messages:
     profile: "&8» &e/is profile &7- manage profiles (Solo / Coop / Ironman)"
     coop: "&8» &e/is invite &8· &emembers &8· &etransfer &7- coop members and ownership"
     manage: "&8» &e/is manage &8· &esettings &7- island controls and privacy"
+    guests: "&8» &e/is expel &8· &eban &8· &etrust &8· &eguests &7- who may visit and build"
     delete: "&8» &e/is delete confirm &7- delete your island"
     admin: "&8» &e/is reload &8· &eadmin &7- admin tools (requires permission)"
 

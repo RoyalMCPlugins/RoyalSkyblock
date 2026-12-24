@@ -118,7 +118,8 @@ public final class RoyalSkyblockApi {
      * Whether the player may act as a member (build, open containers, pick up, use minions) in the named
      * world right now: true when it is not an island world, when the island belongs to the player's active
      * profile and their role there may build, and for holders of {@code royalskyblock.bypass}. A coop member
-     * who is on another of their profiles is a visitor. False for offline players on an island world.
+     * who is on another of their profiles is a visitor, and so is a player the island only trusts
+     * ({@code /is trust}): they may build there, but nothing else treats them as a member. False for offline players on an island world.
      * Never blocks.
      */
     public static boolean hasIslandRights(UUID player, String worldName) {

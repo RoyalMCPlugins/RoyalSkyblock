@@ -33,6 +33,9 @@ import java.util.logging.Level;
  */
 public final class IslandCommand {
 
+    // per list, so an island's row stays small
+    private static final int MAX_GUESTS = 100;
+
     private final RoyalSkyblockPlugin plugin;
 
     public IslandCommand(RoyalSkyblockPlugin plugin) {
@@ -175,6 +178,10 @@ public final class IslandCommand {
         Island island = targetActive == null ? null : plugin.islands().getIslandByProfile(targetActive);
         if (island == null) {
             plugin.messages().send(player, "visit.no-target-island", "player", targetName);
+            return;
+        }
+        if (plugin.islands().isBanned(player, island)) {
+            plugin.messages().send(player, "visit.banned", "player", targetName);
             return;
         }
         // a private island only admits its own profile members
@@ -471,6 +478,149 @@ public final class IslandCommand {
             }
         }
         plugin.messages().send(player, "island.kicked-guests", "count", String.valueOf(kicked));
+    }
+
+    // the island the sender manages, or null after telling them why not
+    private @Nullable Island managedIsland(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            plugin.messages().send(sender, "general.players-only");
+            return null;
+        }
+        UUID active = plugin.profiles().getActiveProfileId(player.getUniqueId());
+        Island island = active == null ? null : plugin.islands().getIslandByProfile(active);
+        if (island == null) {
+            plugin.messages().send(player, "home.no-island");
+            return null;
+        }
+        if (!isIslandManager(player, island)) {
+            plugin.messages().send(player, "island.no-permission-manage");
+            return null;
+        }
+        return island;
+    }
+
+    void handleExpel(CommandSender sender, String[] args) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        if (args.length < 2) {
+            plugin.messages().send(sender, "island.guests.usage", "command", "expel");
+            return;
+        }
+        Player target = plugin.getServer().getPlayerExact(args[1]);
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        if (target == null || !target.getWorld().getName().equals(island.worldName())
+                || target.hasPermission("royalskyblock.bypass")) {
+            plugin.messages().send(sender, "island.guests.not-here", "player", args[1]);
+            return;
+        }
+        if (profile != null && profile.isMember(target.getUniqueId())) {
+            plugin.messages().send(sender, "island.guests.is-member", "player", target.getName());
+            return;
+        }
+        plugin.islands().sendToSpawn(target);
+        plugin.messages().send(target, "island.guests.expelled-you");
+        plugin.messages().send(sender, "island.guests.expelled", "player", target.getName());
+    }
+
+    /** {@code /is ban} and {@code /is trust}. */
+    void handleAddGuest(CommandSender sender, String[] args, Island.GuestStatus status) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        boolean ban = status == Island.GuestStatus.BANNED;
+        if (args.length < 2) {
+            plugin.messages().send(sender, "island.guests.usage", "command", ban ? "ban" : "trust");
+            return;
+        }
+        org.bukkit.OfflinePlayer target = knownPlayer(args[1]);
+        if (target == null) {
+            plugin.messages().send(sender, "island.guests.unknown-player", "player", args[1]);
+            return;
+        }
+        UUID id = target.getUniqueId();
+        String name = target.getName() != null ? target.getName() : args[1];
+        Profile profile = plugin.profiles().getProfile(island.profileId());
+        if (profile == null || profile.isMember(id)) {
+            plugin.messages().send(sender, "island.guests.is-member", "player", name);
+            return;
+        }
+        if (!ban && !plugin.conf().getBoolean("island.trust.enabled", true)) {
+            plugin.messages().send(sender, "island.guests.trust-disabled");
+            return;
+        }
+        if (!ban && profile.gamemode() == Gamemode.IRONMAN) {
+            plugin.messages().send(sender, "island.guests.trust-ironman");
+            return;
+        }
+        UUID trustedOn = ban ? null : plugin.profiles().peekActiveProfileId(id);
+        if (!ban && trustedOn == null) {
+            plugin.messages().send(sender, "island.guests.unknown-player", "player", name);
+            return;
+        }
+        // trusting again moves the trust to the profile they are on now
+        if (ban ? island.isBanned(id) : java.util.Objects.equals(island.trustedProfile(id), trustedOn)) {
+            plugin.messages().send(sender, ban ? "island.guests.already-banned" : "island.guests.already-trusted",
+                    "player", name);
+            return;
+        }
+        if (island.guests(status).size() >= MAX_GUESTS) {
+            plugin.messages().send(sender, "island.guests.list-full", "max", String.valueOf(MAX_GUESTS));
+            return;
+        }
+        Island.Guest guest = new Island.Guest(id, name, status, trustedOn);
+        island.setGuest(guest);
+        plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandGuest(island.id(), id, guest));
+        plugin.messages().send(sender, ban ? "island.guests.banned" : "island.guests.trusted", "player", name);
+        if (ban) {
+            plugin.islands().evacuateBanned(island);
+        } else if (target.getPlayer() != null) {
+            plugin.messages().send(target.getPlayer(), "island.guests.trusted-you", "player", sender.getName());
+        }
+    }
+
+    /** {@code /is unban} and {@code /is untrust}. By the name on the list, which works after a rename too. */
+    void handleRemoveGuest(CommandSender sender, String[] args, Island.GuestStatus status) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        boolean ban = status == Island.GuestStatus.BANNED;
+        if (args.length < 2) {
+            plugin.messages().send(sender, "island.guests.usage", "command", ban ? "unban" : "untrust");
+            return;
+        }
+        org.bukkit.OfflinePlayer known = knownPlayer(args[1]);
+        Island.Guest guest = island.guests(status).stream()
+                .filter(g -> known != null && g.player().equals(known.getUniqueId()) || g.name().equalsIgnoreCase(args[1]))
+                .findFirst().orElse(null);
+        if (guest == null) {
+            plugin.messages().send(sender, ban ? "island.guests.not-banned" : "island.guests.not-trusted",
+                    "player", args[1]);
+            return;
+        }
+        island.removeGuest(guest.player());
+        plugin.islands().writeIsland(island,
+                () -> plugin.storage().updateIslandGuest(island.id(), guest.player(), null));
+        plugin.messages().send(sender, ban ? "island.guests.unbanned" : "island.guests.untrusted",
+                "player", guest.name());
+    }
+
+    void handleGuests(CommandSender sender) {
+        Island island = managedIsland(sender);
+        if (island == null) {
+            return;
+        }
+        for (Island.GuestStatus status : Island.GuestStatus.values()) {
+            List<Island.Guest> listed = island.guests(status);
+            String names = listed.isEmpty() ? plugin.messages().raw("island.guests.none")
+                    : String.join(", ", listed.stream().map(Island.Guest::name).toList());
+            plugin.messages().sendPlain(sender, status == Island.GuestStatus.BANNED
+                    ? "island.guests.list-banned" : "island.guests.list-trusted",
+                    "count", String.valueOf(listed.size()), "players", names);
+        }
     }
 
     private boolean isIslandManager(Player player, Island island) {
@@ -1429,6 +1579,7 @@ public final class IslandCommand {
         plugin.messages().sendPlain(sender, "help.profile");
         plugin.messages().sendPlain(sender, "help.coop");
         plugin.messages().sendPlain(sender, "help.manage");
+        plugin.messages().sendPlain(sender, "help.guests");
         plugin.messages().sendPlain(sender, "help.delete");
         if (sender.hasPermission("royalskyblock.admin")) {
             plugin.messages().sendPlain(sender, "help.admin");
