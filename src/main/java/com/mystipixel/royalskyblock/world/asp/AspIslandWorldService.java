@@ -41,7 +41,7 @@ public final class AspIslandWorldService implements IslandWorldService {
 
     public AspIslandWorldService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
-        this.async = runnable -> Bukkit.getScheduler().runTaskAsynchronously(plugin, runnable);
+        this.async = plugin.reloadSafe()::async;
     }
 
     @Override
@@ -360,7 +360,7 @@ public final class AspIslandWorldService implements IslandWorldService {
         if (Bukkit.isPrimaryThread()) {
             task.run();
         } else {
-            Bukkit.getScheduler().runTask(plugin, task);
+            plugin.reloadSafe().next(task);
         }
         return future;
     }

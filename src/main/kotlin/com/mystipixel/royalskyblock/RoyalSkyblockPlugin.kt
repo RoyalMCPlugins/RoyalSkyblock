@@ -59,6 +59,7 @@ import com.mystipixel.royalskyblock.simulation.AgeCropSimulator
 import com.mystipixel.royalskyblock.simulation.IslandScanner
 import com.mystipixel.royalskyblock.simulation.StackingPlantSimulator
 import com.mystipixel.royalskyblock.upgrade.UpgradeManager
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks
 import com.mystipixel.royalskyblock.world.IslandWorldRules
 import com.mystipixel.royalskyblock.world.IslandWorldService
 import com.mystipixel.royalskyblock.world.NoOpIslandWorldService
@@ -276,6 +277,15 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         executor.submit("write", task)
     }
 
+    // set first in handleEnable; the main-thread side of every database result and island world step
+    private var reloadSafeTasks: ReloadSafeTasks? = null
+
+    /**
+     * For steps that must still run when a reload cancels this plugin's tasks. What is left at disable is
+     * dropped; bank movements and upgrade purchases finish theirs there themselves.
+     */
+    fun reloadSafe(): ReloadSafeTasks = reloadSafeTasks!!
+
     /** The plugin's database thread. Null before enable finished and after shutdown. */
     fun db(): DbExecutor? = dbExecutor
 
@@ -289,7 +299,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     override fun handleEnable() {
         this.messageManager = MessageManager(this)
-        this.dbExecutor = DbExecutor("RoyalSkyblock", MainThread.bukkit(this), logger)
+        val tasks = ReloadSafeTasks(this)
+        this.reloadSafeTasks = tasks
+        this.dbExecutor = DbExecutor("RoyalSkyblock", MainThread { tasks.next(it) }, logger)
 
         val store = try {
             createStorage()
@@ -427,6 +439,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         val upgrades = upgradeManager ?: return // enable aborted (storage failure); nothing to tick
 
         // one-off jobs the reload cancelled half-way
+        reloadSafeTasks?.resume()
+        upgrades.resumePurchases()
         profileManager?.resumeSaves()
         levelService?.resumeScans()
         islandScanner?.resumeCatchups()
@@ -596,8 +610,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         // normal async saves won't run.
         var savedPlayers = 0
         var savedIslands = 0
-        // bank refunds and payouts first, so what they hand back is in the inventories saved below
+        // bank and upgrade payments first, so what they take or hand back is in the inventories saved below
         bankService?.finishPending()
+        upgradeManager?.finishPending()
         profileManager?.let { profiles ->
             for (player in server.onlinePlayers) {
                 try {

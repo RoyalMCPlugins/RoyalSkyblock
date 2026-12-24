@@ -996,8 +996,7 @@ public final class IslandManager {
 
 
     private CompletableFuture<Void> runAsyncFuture(Runnable runnable) {
-        return CompletableFuture.runAsync(runnable,
-                r -> plugin.getServer().getScheduler().runTaskAsynchronously(plugin, r));
+        return CompletableFuture.runAsync(runnable, plugin.reloadSafe()::async);
     }
 
     private <T> CompletableFuture<T> onMain(Supplier<T> supplier) {
@@ -1012,7 +1011,8 @@ public final class IslandManager {
         if (plugin.getServer().isPrimaryThread()) {
             task.run();
         } else {
-            plugin.getServer().getScheduler().runTask(plugin, task);
+            // a lost step would leave the island loading, or being created or deleted, until a restart
+            plugin.reloadSafe().next(task);
         }
         return future;
     }

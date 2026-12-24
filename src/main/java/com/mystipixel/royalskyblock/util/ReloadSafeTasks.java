@@ -116,6 +116,14 @@ public final class ReloadSafeTasks {
     /** Runs the {@link #next} jobs still waiting. Plugin disable, main thread. */
     public void close() {
         closed = true;
+        runWaiting();
+    }
+
+    /**
+     * As {@link #close}, but jobs handed in later still wait for the main thread, so this can be called again
+     * for them. Plugin disable, main thread.
+     */
+    public void runWaiting() {
         for (Job job : waiting) {
             job.finish();
         }

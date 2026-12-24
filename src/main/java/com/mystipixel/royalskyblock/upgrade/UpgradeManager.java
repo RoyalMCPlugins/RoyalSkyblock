@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
@@ -31,6 +32,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -63,15 +68,22 @@ public final class UpgradeManager {
     private final Map<UUID, Long> pendingFetchedAt = new ConcurrentHashMap<>();
     // islandId:key of kept timers whose track isn't loaded, already logged
     private final Set<String> reportedUnknown = ConcurrentHashMap.newKeySet();
+    // database answers on their way to the main thread, where the purchase is charged or refunded. A lost one
+    // would give a timed tier away: its reservation finishes like a paid one.
+    private final ReloadSafeTasks answers;
+    private final AtomicInteger unanswered = new AtomicInteger();
     // set and cleared on the main thread only
     private volatile boolean ticking;
     // ticks since the last pass; with no timer known to be due, the database is asked only every few seconds
     // (for timers started on other servers)
     private int idleTicks;
     private static final int IDLE_PASS_EVERY = 5;
+    // database steps of the longest purchase (reserve, finish, reread the timers), with one to spare
+    private static final int MAX_STEPS = 4;
 
     public UpgradeManager(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
+        this.answers = new ReloadSafeTasks(plugin);
         reload();
     }
 
@@ -122,6 +134,7 @@ public final class UpgradeManager {
                 return CompletableFuture.failedFuture(e);
             }
         }
+        unanswered.incrementAndGet();
         // handle, not thenApply: a failed future would skip a thenApplyAsync and run its dependents here, on
         // the database thread
         return db.submit(name, work).handleAsync((result, error) -> {
@@ -129,7 +142,37 @@ public final class UpgradeManager {
                 throw error instanceof CompletionException completion ? completion : new CompletionException(error);
             }
             return result;
-        }, db.mainThread());
+        }, answer -> answers.next(() -> {
+            unanswered.decrementAndGet();
+            answer.run();
+        }));
+    }
+
+    /** Goes on with the purchases whose answer a reload cancelled. From createTasks(). */
+    public void resumePurchases() {
+        answers.resume();
+    }
+
+    /**
+     * Waits for purchases still in the database queue and charges, refunds or applies them here. Plugin
+     * disable, main thread, before players and islands are saved.
+     */
+    public void finishPending() {
+        DbExecutor db = plugin.db();
+        // each answer may start the purchase's next step
+        for (int step = 0; db != null && step < MAX_STEPS && unanswered.get() > 0; step++) {
+            try {
+                db.submit("finish upgrade purchases", () -> {
+                }).get(15, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (ExecutionException | TimeoutException e) {
+                plugin.getLogger().warning("Upgrade purchases still running at shutdown: " + e);
+                return;
+            }
+            answers.runWaiting();
+        }
     }
 
     /** What this player pays now to start {@code tier}, after any mayor discount. Main thread. */
