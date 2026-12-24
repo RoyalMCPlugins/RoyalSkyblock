@@ -482,17 +482,19 @@ class SqlStorageSharedTest {
         SqlStorage a = open("a", java.time.Duration.ofMillis(500));
         SqlStorage b = open("b", java.time.Duration.ofMillis(500));
         UUID island = UUID.randomUUID();
-        assertTrue(a.hosts().renewOrFree(island), "never claimed");
+        assertFalse(a.hosts().renewIfHeld(island), "never claimed");
         assertEquals(null, a.hosts().holderOf(island), "asking claims nothing");
         assertTrue(a.hosts().tryAcquireOrRenew(island));
-        assertTrue(a.hosts().renewOrFree(island));
-        assertFalse(b.hosts().renewOrFree(island));
+        assertTrue(a.hosts().renewIfHeld(island));
+        assertFalse(b.hosts().renewIfHeld(island));
         Thread.sleep(900);
-        assertTrue(a.hosts().renewOrFree(island), "lapsed, but nobody took it");
+        assertTrue(a.hosts().renewIfHeld(island), "lapsed, but nobody took it");
         assertFalse(b.hosts().tryAcquireOrRenew(island), "and asking renewed it");
         Thread.sleep(900);
         assertTrue(b.hosts().tryAcquireOrRenew(island));
-        assertFalse(a.hosts().renewOrFree(island));
+        assertFalse(a.hosts().renewIfHeld(island));
+        b.hosts().release(island);
+        assertFalse(a.hosts().renewIfHeld(island), "b saved a newer copy before it let go");
     }
 
     @Test

@@ -449,7 +449,7 @@ public final class ProfileManager {
         if (cached != null) {
             return cached;
         }
-        UUID stored = storage.getActiveProfile(player);
+        UUID stored = storedActive(player);
         if (stored != null) {
             activeProfile.put(player, stored);
         }
@@ -473,7 +473,7 @@ public final class ProfileManager {
         }
         UUID stored;
         try {
-            stored = storage.getActiveProfile(player);
+            stored = storedActive(player);
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
             return null;   // placeholders and eco reads: no answer this time, and nothing cached
         }
@@ -614,7 +614,7 @@ public final class ProfileManager {
     public boolean preload(UUID uuid) {
         try {
             List<Profile> profiles = storage.getProfilesByOwner(uuid);
-            UUID active = storage.getActiveProfile(uuid);
+            UUID active = storedActive(uuid);
             Profile coop = joinedCoop(uuid, active, profiles, storage::findProfile);
             ProfileData data = null;
             Island island = null;
@@ -746,7 +746,7 @@ public final class ProfileManager {
                     + " falling back to synchronous queries (no preload available).");
         }
         List<Profile> profiles = storage.getProfilesByOwner(uuid);
-        UUID active = storage.getActiveProfile(uuid);
+        UUID active = storedActive(uuid);
         Profile coop = joinedCoop(uuid, active, profiles, id -> {
             Profile cached = profileCache.get(id);
             if (cached != null) {
@@ -1057,6 +1057,7 @@ public final class ProfileManager {
         UUID current = getActiveProfileId(player.getUniqueId());
         if (current != null) {
             Reason refused = player.isDead() ? new Reason("profile.errors.dead")
+                    : readingNext.contains(player.getUniqueId()) ? new Reason("profile.errors.switching")
                     : plugin.bank().moving(player.getUniqueId()) ? new Reason("profile.errors.bank-busy")
                     : askSwitch(player, current, profile.id(), ProfilePreSwitchEvent.Cause.COMMAND);
             if (refused != null) {
@@ -1068,7 +1069,8 @@ public final class ProfileManager {
         reloadProfiles(player.getUniqueId());
         fireCreated(profile);
         // the caller says "welcome to your new island", so no second line about one being made
-        return switchProfile(player, profile.id(), false, null).thenApply(ok -> profile);
+        // and a new profile has no saved row to read, so the switch follows at once
+        return switchProfile(player, profile.id(), false, null, ProfileData.fresh()).thenApply(ok -> profile);
     }
 
     /**
@@ -1100,6 +1102,14 @@ public final class ProfileManager {
         return switchProfile(player, coop);
     }
 
+    // active profiles whose write is still queued; a quick relog must not read the one before
+    private final Map<UUID, UUID> savingActive = new ConcurrentHashMap<>();
+
+    private @Nullable UUID storedActive(UUID player) {
+        UUID queued = savingActive.get(player);
+        return queued != null ? queued : storage.getActiveProfile(player);
+    }
+
     // players whose next profile is being read; a second switch meanwhile is refused
     private final java.util.Set<UUID> readingNext = ConcurrentHashMap.newKeySet();
 
@@ -1128,7 +1138,7 @@ public final class ProfileManager {
                 return CompletableFuture.<Boolean>failedFuture(
                         new ReasonException(new Reason("profile.errors.storage")));
             }
-            if (!player.isOnline()) {
+            if (!stillHere(player)) {
                 return CompletableFuture.completedFuture(false);
             }
             return switchProfile(player, targetId, announceNewIsland, cause, row);
@@ -1203,7 +1213,14 @@ public final class ProfileManager {
         if (current != null) {
             state.saveQueued(player, current);
         }
-        plugin.writeAsync(() -> storage.setActiveProfile(uuid, targetId));   // before a quit's writes, on one thread
+        savingActive.put(uuid, targetId);
+        plugin.writeAsync(() -> {
+            try {
+                storage.setActiveProfile(uuid, targetId);
+            } finally {
+                savingActive.remove(uuid, targetId);
+            }
+        });
         activeProfile.put(uuid, targetId);
         lastSwitch.put(uuid, System.currentTimeMillis());
         state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
@@ -1262,7 +1279,7 @@ public final class ProfileManager {
                     found.put(id, joined);
                 }
             }
-            UUID active = storage.getActiveProfile(player);
+            UUID active = storedActive(player);
             return found.values().stream()
                     .sorted(java.util.Comparator.comparingLong(Profile::createdAt))
                     .map(p -> new com.mystipixel.royalskyblock.api.ProfileInfo(p.id(), p.name(), p.gamemode().key(),
@@ -1403,6 +1420,8 @@ public final class ProfileManager {
                         }
                     })
                     .thenRun(() -> {
+                        // its own marker goes with it, and rewards-per: player still has to know
+                        storage.raisePaidLevel(uuid, target.rewardLevel());
                         if (!storage.deleteProfile(targetId)) {
                             throw new ReasonException(new Reason("profile.errors.storage"));
                         }
@@ -2047,11 +2066,6 @@ public final class ProfileManager {
         // offline: delivered on their next join, onto whichever profile they land on
     }
 
-    /**
-     * Deliver every payout {@code player} is owed: personal bank savings from each coop they left into
-     * their purse, and their carried items into inventory, then ender chest. Anything that doesn't fit or
-     * can't be paid now stays owed and is retried on next join. Main thread.
-     */
     // deliverCoopPayouts, but the usual answer (nothing owed) never makes the server thread wait
     private void deliverOwedPayouts(Player player) {
         DbExecutor db = plugin.db();
@@ -2061,7 +2075,7 @@ public final class ProfileManager {
         }
         db.submit("coop payouts of " + player.getUniqueId(), () -> storage.getCoopPayouts(player.getUniqueId()))
                 .thenAcceptAsync(owed -> {
-                    if (!owed.isEmpty() && player.isOnline()) {
+                    if (!owed.isEmpty() && stillHere(player)) {
                         deliverCoopPayouts(player);
                     }
                 }, db.mainThread());
@@ -2081,12 +2095,29 @@ public final class ProfileManager {
         // one database thread: this runs after the read peekProfiles has just queued
         db.submit("await profile list", () -> {
         }).whenCompleteAsync((ignored, error) -> {
-            if (player.isOnline()) {
+            if (!stillHere(player)) {
+                return;
+            }
+            try {
                 then.run();
+            } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+                plugin.getLogger().severe("Could not read the profiles of " + player.getName() + ": " + e.getMessage());
+                plugin.messages().send(player, new Reason("profile.errors.storage"));
             }
         }, db.mainThread());
     }
 
+    // Not isOnline(): that is also true for the old Player of someone who has relogged since, and giving items
+    // to it loses them.
+    private static boolean stillHere(Player player) {
+        return Bukkit.getPlayer(player.getUniqueId()) == player;
+    }
+
+    /**
+     * Deliver every payout {@code player} is owed: personal bank savings from each coop they left into
+     * their purse, and their carried items into inventory, then ender chest. Anything that doesn't fit or
+     * can't be paid now stays owed and is retried on next join. Main thread.
+     */
     public void deliverCoopPayouts(Player player) {
         UUID uuid = player.getUniqueId();
         UUID current = getActiveProfileId(uuid);

@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Unloads island worlds once nobody is left on them, so an island only costs memory and tick time
@@ -19,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link com.mystipixel.royalskyblock.api.IslandCatchupEvent} reads on the next load.
  */
 public final class IslandUnloadService {
+
+    private static final long SCAN_WAIT_SECONDS = 150;
 
     private final RoyalSkyblockPlugin plugin;
 
@@ -100,7 +103,8 @@ public final class IslandUnloadService {
         String name = world.getName();
         unloading.put(name, true);
         // count the blocks once more while the world is still here, so the stored level is what was left behind
-        plugin.levels().recalcBeforeUnload(island).whenComplete((level, error) -> onMain(() -> {
+        // timed out here too: a reload can drop the scan's last step, and the island would never unload
+        plugin.levels().recalcBeforeUnload(island).copy().orTimeout(SCAN_WAIT_SECONDS, TimeUnit.SECONDS).whenComplete((level, error) -> onMain(() -> {
             if (Bukkit.getWorld(name) != world || !world.getPlayers().isEmpty()) {
                 unloading.remove(name);         // gone already, or someone came back meanwhile
                 return;
@@ -125,7 +129,9 @@ public final class IslandUnloadService {
                 // leave it loaded and let the next tick retry rather than lose blocks to a failed save
                 island.setUnloadedAt(0);
                 // it is still running, so a crash must not have the next load pay for this time
-                plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandUnloadedAt(island.id(), 0));
+                if (plugin.isEnabled()) {   // at shutdown it stops running now, and the stamp must stay
+                    plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandUnloadedAt(island.id(), 0));
+                }
                 plugin.getLogger().warning("Could not unload island " + name + ": " + error.getMessage()
                         + ". It stays loaded and will be retried.");
                 return;

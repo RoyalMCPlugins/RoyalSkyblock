@@ -291,7 +291,11 @@ public final class IslandManager {
         }
         int radius = cached.radius();
         UUID profile = cached.profileId();
+        boolean open = cached.isEnabled(IslandSetting.VISITORS_ALLOWED);
         cached.copyFrom(fresh);
+        if (open && !cached.isEnabled(IslandSetting.VISITORS_ALLOWED)) {
+            evacuateVisitors(cached, plugin.messages().raw("island.closed-to-visitors"));   // closed on another server
+        }
         if (!profile.equals(fresh.profileId())) {
             profileToIsland.remove(profile, id);
             profileToIsland.put(fresh.profileId(), id);
@@ -472,8 +476,8 @@ public final class IslandManager {
     }
 
     /**
-     * Whether a save of this world may be written: false once another server hosts the island, whose copy a save
-     * from here would overwrite. True for worlds that are not islands. Reads the database.
+     * Whether a save of this world may be written: false once another server has taken the island, whose copy a
+     * save from here would overwrite. True for worlds that are not islands. Reads the database.
      */
     public boolean maySave(String worldName) throws java.sql.SQLException {
         if (!(storage instanceof SqlStorage sql) || !sql.shared()) {
@@ -481,7 +485,13 @@ public final class IslandManager {
         }
         UUID islandId = islandIdOf(worldName,
                 plugin.conf().getString("world.world-name-prefix", "island_"));
-        return islandId == null || sql.hosts().renewOrFree(islandId);
+        if (NOT_ISLAND.equals(islandId)) {
+            islandId = islandIdByStoredName(worldName);
+        }
+        if (islandId == null) {
+            throw new java.sql.SQLException("the island of world " + worldName + " could not be looked up");
+        }
+        return NOT_ISLAND.equals(islandId) || sql.hosts().renewIfHeld(islandId);
     }
 
     /** Lets another server host the island at once. Call after its world is unloaded here. */

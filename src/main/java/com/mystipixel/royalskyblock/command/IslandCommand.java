@@ -153,7 +153,7 @@ public final class IslandCommand {
             UUID active = plugin.profiles().peekActiveProfileId(targetId);
             return new Visited(active, active == null ? null : plugin.storage().getIslandByProfile(active));
         }).whenCompleteAsync((found, error) -> {
-            if (!player.isOnline()) {
+            if (org.bukkit.Bukkit.getPlayer(player.getUniqueId()) != player) {   // gone, or relogged since
                 return;
             }
             if (error != null) {

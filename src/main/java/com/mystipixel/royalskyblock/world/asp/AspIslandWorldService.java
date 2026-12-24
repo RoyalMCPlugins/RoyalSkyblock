@@ -296,7 +296,7 @@ public final class AspIslandWorldService implements IslandWorldService {
             throw new IOException("could not check which server hosts it: " + e.getMessage(), e);
         }
         if (!allowed) {
-            throw new IOException("another server hosts this island now, so this copy was not saved");
+            throw new IOException("another server has taken this island since, so this copy was not saved");
         }
     }
 

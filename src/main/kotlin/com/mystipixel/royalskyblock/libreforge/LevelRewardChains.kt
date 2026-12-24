@@ -60,6 +60,9 @@ object LevelRewardChains {
     @JvmStatic
     fun isEmpty(): Boolean = cache.isEmpty()
 
+    @JvmStatic
+    fun has(level: Int): Boolean = cache.containsKey(level)
+
     /** Run a level's reward chain for one member. No-op when that level has none. */
     @JvmStatic
     fun run(player: Player, island: Island, level: Int) {
