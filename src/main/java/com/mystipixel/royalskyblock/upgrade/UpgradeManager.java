@@ -502,10 +502,10 @@ public final class UpgradeManager {
 
     /** Set an island's tier for an upgrade (an admin command), persist it, and apply the effect. */
     public void setTier(Island island, UpgradeDef def, int tier) {
-        applyTier(island, def, tier);
         Integer radius = radiusFor(def, tier);
         plugin.islands().writeIsland(island,
                 () -> plugin.storage().updateIslandUpgradeTier(island.id(), def.key(), tier, radius));
+        applyTier(island, def, tier);
     }
 
     // a tier already saved: set it on the cached island and run its effects here

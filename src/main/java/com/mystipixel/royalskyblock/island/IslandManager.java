@@ -203,6 +203,20 @@ public final class IslandManager {
         return islandId == null || NOT_ISLAND.equals(islandId) ? null : getIsland(islandId);
     }
 
+    /** As {@link #getIslandByWorld}, but only from the cache, where the island of every loaded world is once it is ready. */
+    public @Nullable Island cachedIslandByWorld(World world) {
+        String name = world.getName();
+        if (name.length() < 36) {
+            return null;
+        }
+        try {
+            Island island = byId.get(UUID.fromString(name.substring(name.length() - 36)));
+            return island != null && name.equals(island.worldName()) ? island : null;
+        } catch (IllegalArgumentException notAnIslandWorld) {
+            return null;
+        }
+    }
+
     // An island world always ends in its island's id. NOT_ISLAND unless that island's stored world name is this
     // world; null (nothing remembered, asked again next time) when the store can't answer.
     private @Nullable UUID islandIdByStoredName(String worldName) {

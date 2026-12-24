@@ -238,9 +238,11 @@ build, and for `royalskyblock.bypass`. A coop member who is on another of their 
 the coop island (`island.protection.members-need-active-profile`). Use it instead of reading the roster.
 
 `canBuild(UUID player, Location at)` is the protection's own answer for one place, border and trusted
-players included. `islandIn(String worldName)` and `islandOf(UUID player)` return an `IslandInfo` (id,
+players included; call it on the main thread.
+
+`islandIn(String worldName)` and `islandOf(UUID player)` return an `IslandInfo` (id,
 profile, world, radius, level, upgrade tiers) or null, and `membersOf(UUID profileId)` the roster with
-each role. They never wait for the database: something not read yet is null or empty the first time.
+each role. These three never wait for the database: something not read yet is null or empty the first time.
 
 `profilesOf(UUID player)` lists every profile a player owns or belongs to (id, name, game mode, owner,
 creation time, whether it is active), oldest first, read on the storage thread.

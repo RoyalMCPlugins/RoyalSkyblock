@@ -201,11 +201,11 @@ public final class RoyalSkyblockApi {
                 : ProtectionListener.canBuildAt(plugin, online, at);
     }
 
-    /** The island whose world this is, or null for any other world. Main thread; never blocks. */
+    /** The island whose world this is, or null for any other world and until it is ready. Never blocks. */
     public static IslandInfo islandIn(String worldName) {
         RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
         World world = plugin == null || worldName == null ? null : Bukkit.getWorld(worldName);
-        return world == null ? null : info(plugin.islands().getIslandByWorld(world));
+        return world == null ? null : info(plugin.islands().cachedIslandByWorld(world));
     }
 
     /**

@@ -1627,6 +1627,7 @@ public final class ProfileManager {
         ProfileMember joining = new ProfileMember(target.getUniqueId(), target.getName(),
                 IslandRole.MEMBER, Instant.now().toEpochMilli());
         // counted in the database: another server may have filled the roster since this copy was read
+        boolean joined = false;
         switch (storage.addMember(profile.id(), joining, max)) {
             case FULL -> {
                 return new AcceptResult(null, "full");
@@ -1634,7 +1635,11 @@ public final class ProfileManager {
             case FAILED -> {
                 return new AcceptResult(null, "none");
             }
-            case ALREADY, ADDED -> profile.putMember(joining);
+            case ALREADY -> profile.putMember(joining);
+            case ADDED -> {
+                profile.putMember(joining);
+                joined = true;
+            }
         }
         storage.removeCoopPayout(target.getUniqueId(), profile.id());
         if (island != null && island.removeGuest(target.getUniqueId())) {
@@ -1652,8 +1657,10 @@ public final class ProfileManager {
         }
         forgetProfiles(target.getUniqueId());
         notifyJoin(profile, target);
-        Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.CoopMemberJoinEvent(
-                profile.id(), target.getUniqueId(), invite.inviter()));
+        if (joined) {
+            Bukkit.getPluginManager().callEvent(new com.mystipixel.royalskyblock.api.CoopMemberJoinEvent(
+                    profile.id(), target.getUniqueId(), invite.inviter()));
+        }
         return new AcceptResult(profile, null);
     }
 
