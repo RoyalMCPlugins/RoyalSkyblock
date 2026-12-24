@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.level;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
@@ -173,6 +174,18 @@ public final class LevelService {
         if (to <= from) {
             return;
         }
+        if (profile != null && config.rewardsPerPlayer()) {
+            try {
+                from = Math.max(from, paidOnAnyProfile(profile.owner()));
+            } catch (StorageException e) {
+                plugin.getLogger().warning(e.getMessage() + "; tried again at the next scan.");
+                return;
+            }
+        }
+        if (profile != null && paysOwner(from, to)
+                && !profile.id().equals(plugin.profiles().peekActiveProfileId(profile.owner()))) {
+            return;   // it would land on the profile the owner is on now; a later scan pays
+        }
         String owner = profile == null ? "" : ownerName(profile);
         for (int lvl = from + 1; lvl <= to; lvl++) {
             // chains run per online member (an effect targets a player); the commands below address the owner by
@@ -180,7 +193,8 @@ public final class LevelService {
             if (!com.mystipixel.royalskyblock.libreforge.LevelRewardChains.isEmpty() && profile != null) {
                 for (var member : profile.members()) {
                     Player online = Bukkit.getPlayer(member.uuid());
-                    if (online != null) {
+                    if (online != null
+                            && profile.id().equals(plugin.profiles().loadedActiveProfileId(member.uuid()))) {
                         com.mystipixel.royalskyblock.libreforge.LevelRewardChains.run(online, island, lvl);
                     }
                 }
@@ -203,7 +217,29 @@ public final class LevelService {
             profile.setRewardLevel(to);
             plugin.profiles().writeProfile(profile, () -> plugin.storage().updateProfileRewardLevel(profile.id(), to));
         }
+        if (profile != null && config.rewardsPerPlayer()) {
+            plugin.writeAsync(() -> plugin.storage().raisePaidLevel(profile.owner(), to));
+        }
         notifyMembers(profile, island, to);
+    }
+
+    // the profiles' own markers count too: they were paid before the server switched to rewards-per: player
+    private int paidOnAnyProfile(UUID owner) {
+        int paid = plugin.storage().getPaidLevel(owner);
+        for (Profile owned : plugin.storage().getProfilesByOwner(owner)) {
+            paid = Math.max(paid, owned.rewardLevel());
+        }
+        return paid;
+    }
+
+    private boolean paysOwner(int from, int to) {
+        for (int level = from + 1; level <= to; level++) {
+            List<String> commands = config.rewardsFor(level);
+            if (commands != null && commands.stream().anyMatch(command -> command.contains("%owner%"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void notifyMembers(Profile profile, Island island, int level) {

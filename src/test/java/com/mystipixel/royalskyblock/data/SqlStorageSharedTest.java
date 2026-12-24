@@ -531,6 +531,19 @@ class SqlStorageSharedTest {
     }
 
     @Test
+    void thePaidLevelOnlyRisesAndKeepsTheResetTime() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(0, a.getPaidLevel(player));
+        a.setLastIslandReset(player, 77L);
+        a.raisePaidLevel(player, 12);
+        b.raisePaidLevel(player, 5);
+        assertEquals(12, b.getPaidLevel(player));
+        assertEquals(77L, b.getLastIslandReset(player));
+    }
+
+    @Test
     void renewAllReportsLostIslands() throws Exception {
         SqlStorage a = open("a", java.time.Duration.ofMillis(500));
         SqlStorage b = open("b", java.time.Duration.ofMillis(500));

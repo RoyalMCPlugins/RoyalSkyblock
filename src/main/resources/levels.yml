@@ -54,8 +54,16 @@ auto-recalc:
 #       args:
 #         amount: 500
 #
-# Commands run once per level for the owner; effects run once per level per online member.
+# Commands run once per level for the owner; effects run once per level for each member who is
+# online and playing this profile. While the owner is on another of their profiles, levels with a
+# %owner% command wait (they are paid at a later scan), so the reward can't land on the wrong profile.
 rewards: {}
+
+# Who a level counts for:
+#   profile : each profile earns every level's rewards once
+#   player  : an owner earns each level once across all their profiles, so moving the same blocks to
+#             a new profile's island pays nothing again
+rewards-per: profile
 
 # Block values
 # One line per block: MATERIAL: points. Grouped only for readability; order and

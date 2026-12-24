@@ -47,7 +47,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 3;
+    static final int SCHEMA_VERSION = 4;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -151,6 +151,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 3) {
                 createCoopRuleTables(c);
+            }
+            if (from < 4) {
+                addColumnIfMissing(c, "player_state", "paid_level", (mysql() ? "INT" : "INTEGER") + " NOT NULL DEFAULT 0");
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -1291,6 +1294,33 @@ public final class SqlStorage implements Storage {
             logger.severe("Could not load bank transactions " + accountId + ": " + e.getMessage());
         }
         return out;
+    }
+
+    @Override
+    public int getPaidLevel(UUID player) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement st = c.prepareStatement("SELECT paid_level FROM player_state WHERE uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not read which level rewards " + player + " already had", e);
+        }
+    }
+
+    @Override
+    public void raisePaidLevel(UUID player, int level) {
+        String sql = "INSERT INTO player_state (uuid, paid_level) VALUES (?,?) " + (mysql()
+                ? "ON DUPLICATE KEY UPDATE paid_level = GREATEST(paid_level, VALUES(paid_level))"
+                : "ON CONFLICT(uuid) DO UPDATE SET paid_level = MAX(paid_level, excluded.paid_level)");
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            st.setString(1, player.toString());
+            st.setInt(2, level);
+            st.executeUpdate();
+        } catch (SQLException e) {
+            logger.warning("Could not store the paid level " + level + " of " + player + ": " + e.getMessage());
+        }
     }
 
     @Override

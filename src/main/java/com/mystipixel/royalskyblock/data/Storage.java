@@ -125,6 +125,12 @@ public interface Storage {
 
     void setActiveProfile(UUID player, UUID profileId);
 
+    /** The highest island level this player was ever paid for on any profile ({@code rewards-per: player}). */
+    int getPaidLevel(UUID player);
+
+    /** Raises {@link #getPaidLevel}; never lowers it. */
+    void raisePaidLevel(UUID player, int level);
+
     /** When the player last deleted an island, in epoch milliseconds; 0 if never or if it can't be read. */
     long getLastIslandReset(UUID player);
 

@@ -1094,15 +1094,50 @@ public final class ProfileManager {
                 : new Reason("profile.errors.plugin-refused", "reason", why);
     }
 
-    // a null cause means the caller has already asked other plugins
     /** Take a player who accepted an invite to the coop; the switch cooldown doesn't hold them back. */
     public CompletableFuture<Boolean> switchToJoined(Player player, UUID coop) {
         lastSwitch.remove(player.getUniqueId());
         return switchProfile(player, coop);
     }
 
+    // players whose next profile is being read; a second switch meanwhile is refused
+    private final java.util.Set<UUID> readingNext = ConcurrentHashMap.newKeySet();
+
+    // a null cause means the caller has already asked other plugins
     private CompletableFuture<Boolean> switchProfile(Player player, UUID targetId, boolean announceNewIsland,
                                                      @Nullable ProfilePreSwitchEvent.Cause cause) {
+        return switchProfile(player, targetId, announceNewIsland, cause, null);
+    }
+
+    // Reads the target's row on the database thread and then runs the switch, with every check made again.
+    // Someone removed from a coop is moved at once instead: they still carry the coop's things.
+    private CompletableFuture<Boolean> readThenSwitch(Player player, UUID targetId, boolean announceNewIsland,
+                                                      @Nullable ProfilePreSwitchEvent.Cause cause, DbExecutor db) {
+        UUID uuid = player.getUniqueId();
+        if (!readingNext.add(uuid)) {
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.switching")));
+        }
+        return db.submit("read profile " + targetId, () -> {
+            ProfileData row = state.savedData(targetId, uuid);
+            return row != null ? row : ProfileData.fresh();
+        }).handleAsync((row, error) -> {
+            readingNext.remove(uuid);
+            if (error != null) {
+                plugin.getLogger().severe("Could not switch " + player.getName() + " to profile " + targetId + ": "
+                        + error.getMessage());
+                return CompletableFuture.<Boolean>failedFuture(
+                        new ReasonException(new Reason("profile.errors.storage")));
+            }
+            if (!player.isOnline()) {
+                return CompletableFuture.completedFuture(false);
+            }
+            return switchProfile(player, targetId, announceNewIsland, cause, row);
+        }, db.mainThread()).thenCompose(java.util.function.Function.identity());
+    }
+
+    private CompletableFuture<Boolean> switchProfile(Player player, UUID targetId, boolean announceNewIsland,
+                                                     @Nullable ProfilePreSwitchEvent.Cause cause,
+                                                     @Nullable ProfileData read) {
         UUID uuid = player.getUniqueId();
         Profile target = getProfile(targetId);
         if (target == null || !canUse(uuid, target)) {
@@ -1128,10 +1163,15 @@ public final class ProfileManager {
             return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.bank-busy")));
         }
 
+        DbExecutor db = plugin.db();
+        if (read == null && db != null && cause != ProfilePreSwitchEvent.Cause.COOP_REMOVED) {
+            return readThenSwitch(player, targetId, announceNewIsland, cause, db);
+        }
         // read the target first: if it fails, nothing has been saved or switched yet
         ProfileData targetData;
         try {
-            targetData = state.savedData(targetId, uuid);
+            ProfileData queued = state.pendingData(targetId, uuid);
+            targetData = queued != null ? queued : read != null ? read : state.savedData(targetId, uuid);
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
             plugin.getLogger().severe("Could not switch " + player.getName() + " to profile " + targetId + ": "
                     + e.getMessage() + ": " + (e.getCause() != null ? e.getCause().getMessage() : ""));
@@ -1163,13 +1203,13 @@ public final class ProfileManager {
         if (current != null) {
             state.saveQueued(player, current);
         }
-        storage.setActiveProfile(uuid, targetId);
+        plugin.writeAsync(() -> storage.setActiveProfile(uuid, targetId));   // before a quit's writes, on one thread
         activeProfile.put(uuid, targetId);
         lastSwitch.put(uuid, System.currentTimeMillis());
         state.load(player, targetId, targetData != null ? targetData : ProfileData.fresh());
         state.clearCarriedOver(player);
         Bukkit.getPluginManager().callEvent(new ProfileSwitchEvent(player, current, targetId));
-        deliverCoopPayouts(player);   // anything held back while they were on an Ironman profile
+        deliverOwedPayouts(player);   // anything held back while they were on an Ironman profile
 
         // take them to the target island (creating it if this profile has never had one)
         if (announceNewIsland && plugin.islands().getIslandByProfile(targetId) == null) {
@@ -2012,6 +2052,41 @@ public final class ProfileManager {
      * their purse, and their carried items into inventory, then ender chest. Anything that doesn't fit or
      * can't be paid now stays owed and is retried on next join. Main thread.
      */
+    // deliverCoopPayouts, but the usual answer (nothing owed) never makes the server thread wait
+    private void deliverOwedPayouts(Player player) {
+        DbExecutor db = plugin.db();
+        if (db == null) {
+            deliverCoopPayouts(player);
+            return;
+        }
+        db.submit("coop payouts of " + player.getUniqueId(), () -> storage.getCoopPayouts(player.getUniqueId()))
+                .thenAcceptAsync(owed -> {
+                    if (!owed.isEmpty() && player.isOnline()) {
+                        deliverCoopPayouts(player);
+                    }
+                }, db.mainThread());
+    }
+
+    /**
+     * Runs {@code then} on the main thread once the player's profile list is in memory, so {@link #getProfiles}
+     * does not have to read it there. At once when it already is. Main thread.
+     */
+    public void whenListed(Player player, Runnable then) {
+        UUID uuid = player.getUniqueId();
+        DbExecutor db = plugin.db();
+        if (db == null || peekProfiles(uuid) != null) {
+            then.run();
+            return;
+        }
+        // one database thread: this runs after the read peekProfiles has just queued
+        db.submit("await profile list", () -> {
+        }).whenCompleteAsync((ignored, error) -> {
+            if (player.isOnline()) {
+                then.run();
+            }
+        }, db.mainThread());
+    }
+
     public void deliverCoopPayouts(Player player) {
         UUID uuid = player.getUniqueId();
         UUID current = getActiveProfileId(uuid);

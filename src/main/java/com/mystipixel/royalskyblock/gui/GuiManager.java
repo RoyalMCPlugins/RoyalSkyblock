@@ -172,6 +172,14 @@ public final class GuiManager implements Listener {
      * on) that the dynamic fill can read back off the canvas.
      */
     public void open(Player player, String menuId, String context) {
+        if (menuId.equals(PROFILES)) {
+            plugin.profiles().whenListed(player, () -> openNow(player, menuId, context));
+            return;
+        }
+        openNow(player, menuId, context);
+    }
+
+    private void openNow(Player player, String menuId, String context) {
         MenuTemplate template = byId.get(menuId);
         if (template == null) {
             plugin.getLogger().warning("Tried to open unknown menu '" + menuId + "'.");

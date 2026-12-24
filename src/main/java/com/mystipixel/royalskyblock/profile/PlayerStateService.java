@@ -74,6 +74,11 @@ public final class PlayerStateService {
         return written;
     }
 
+    /** A save of this row that is still queued, or null. Any thread. */
+    public @Nullable ProfileData pendingData(UUID profileId, UUID player) {
+        return rows.pending(profileId, player);
+    }
+
     /** The player's saved row of a profile, including a queued save not yet written. Any thread. */
     public @Nullable ProfileData savedData(UUID profileId, UUID player) {
         ProfileData queued = rows.pending(profileId, player);

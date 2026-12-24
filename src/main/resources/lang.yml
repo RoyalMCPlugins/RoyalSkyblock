@@ -147,6 +147,7 @@ messages:
     delete-bank-separator: "&c, &f"
     # Why a profile couldn't be created, shown as %error% in create-failed.
     errors:
+      switching: "You are already switching profiles."
       limit: "You've reached the profile limit (%max%)."
       name-length: "Profile names must be 1-16 characters."
       name-chars: "Profile names may only use letters, digits, spaces, _ and -."

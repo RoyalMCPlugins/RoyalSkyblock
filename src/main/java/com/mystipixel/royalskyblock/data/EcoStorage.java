@@ -75,6 +75,7 @@ public final class EcoStorage implements Storage {
     private final PersistentDataKey<List<String>> memberOfKey;  // on rsb-player:<player>
     private final PersistentDataKey<List<String>> payoutKey;    // on rsb-player:<player>
     private final PersistentDataKey<String> lastResetKey;       // on rsb-player:<player>, epoch millis
+    private final PersistentDataKey<String> paidLevelKey;       // on rsb-player:<player>
     private final PersistentDataKey<List<String>> forfeitKey;   // on the server profile, as is the next
     private final PersistentDataKey<List<String>> kickVoteKey;
 
@@ -103,6 +104,7 @@ public final class EcoStorage implements Storage {
         this.memberOfKey = stringList("member_profiles");
         this.payoutKey = stringList("coop_payouts");
         this.lastResetKey = string("last_island_reset");
+        this.paidLevelKey = string("paid_island_level");
         this.forfeitKey = stringList("coop_forfeits");
         this.kickVoteKey = stringList("coop_kick_votes");
 
@@ -588,6 +590,23 @@ public final class EcoStorage implements Storage {
     @Override
     public void deleteProfileData(UUID profileId, UUID playerUuid) {
         write(profileDataUuid(profileId, playerUuid), profileDataKey, Configs.empty());
+    }
+
+    @Override
+    public int getPaidLevel(UUID player) {
+        String stored = orEmpty(read(derived("rsb-player", player.toString()), paidLevelKey));
+        try {
+            return stored.isEmpty() ? 0 : Integer.parseInt(stored);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public void raisePaidLevel(UUID player, int level) {
+        if (level > getPaidLevel(player)) {
+            write(derived("rsb-player", player.toString()), paidLevelKey, Integer.toString(level));
+        }
     }
 
     @Override
