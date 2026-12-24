@@ -355,7 +355,10 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.profileManager = ProfileManager(this, store, stateService)
         this.bankLevels = BankLevelManager(this)
         this.bankService = BankService(this, bankLevels, vaultHook)
-        EconGuardHook.resolve(logger)?.let { bankService!!.setAuditSink(it) }
+        EconGuardHook.resolve(logger)?.let {
+            bankService!!.setAuditSink(it)
+            currencyService!!.setReport(it)
+        }
         this.borderService = BorderService(this)
         this.guiManager = GuiManager(this)
 
