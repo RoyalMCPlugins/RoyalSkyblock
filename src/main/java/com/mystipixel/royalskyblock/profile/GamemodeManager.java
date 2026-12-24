@@ -30,9 +30,10 @@ public final class GamemodeManager {
     /**
      * One gamemode's rules. {@code blockedFeatures} is null when the file has no {@code blocked-features}
      * list, as files written before it existed do: features then follow {@code blockedCommands}.
+     * {@code pickupFromOthers} is false when players on the mode can't pick up what another profile dropped.
      */
     public record Ruleset(String displayName, String description, String icon, Set<String> blockedCommands,
-                          @Nullable Set<String> blockedFeatures) {
+                          @Nullable Set<String> blockedFeatures, boolean pickupFromOthers) {
     }
 
     // The command words that stand for a feature in a file with no blocked-features list.
@@ -43,6 +44,8 @@ public final class GamemodeManager {
 
     private final JavaPlugin plugin;
     private final Map<Gamemode, Ruleset> byMode = new ConcurrentHashMap<>();   // API callers read it off-thread
+
+    private volatile boolean refusesForeignItems;
 
     public GamemodeManager(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -78,6 +81,7 @@ public final class GamemodeManager {
             }
             byMode.put(mode, parse(mode, cfg));
         }
+        refusesForeignItems = byMode.values().stream().anyMatch(rules -> !rules.pickupFromOthers());
     }
 
     // the copy of a gamemode file inside the jar; empty if it isn't there
@@ -112,11 +116,17 @@ public final class GamemodeManager {
                 cfg.getString("description", ""),
                 cfg.getString("icon", "grass_block"),
                 blocked,
-                features);
+                features,
+                cfg.getBoolean("pickup-from-others", true));
     }
 
     public Ruleset ruleset(Gamemode mode) {
-        return byMode.getOrDefault(mode, new Ruleset(mode.name(), "", "grass_block", Set.of(), null));
+        return byMode.getOrDefault(mode, new Ruleset(mode.name(), "", "grass_block", Set.of(), null, true));
+    }
+
+    /** Whether any gamemode has {@code pickup-from-others: false}; dropped items are only marked then. */
+    public boolean anyRefusesForeignItems() {
+        return refusesForeignItems;
     }
 
     public String displayName(Gamemode mode) {
