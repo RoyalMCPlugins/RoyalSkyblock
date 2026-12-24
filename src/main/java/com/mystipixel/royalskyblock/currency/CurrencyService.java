@@ -29,11 +29,11 @@ public final class CurrencyService {
 
     private final RoyalSkyblockPlugin plugin;
     private final Map<String, CurrencyDef> currencies = new HashMap<>();
-    private VaultHook vault;
+    private final VaultHook vault;
 
     public CurrencyService(RoyalSkyblockPlugin plugin) {
         this.plugin = plugin;
-        this.vault = resolveVault();
+        this.vault = plugin.vault();
         reload();
     }
 
@@ -68,7 +68,7 @@ public final class CurrencyService {
             return false;
         }
         if (def.kind() == Kind.VAULT) {
-            return vault != null && vault.has(player, cost.amount());
+            return vault.has(player, cost.amount());
         }
         String placeholder = def.balancePlaceholder();
         if (placeholder == null || placeholder.isBlank()) {
@@ -91,7 +91,7 @@ public final class CurrencyService {
             return false;
         }
         if (def.kind() == Kind.VAULT) {
-            return vault != null && vault.withdraw(player, cost.amount());
+            return vault.withdraw(player, cost.amount());
         }
         if (def.takeCommand() == null || def.takeCommand().isBlank()) {
             return false;
@@ -110,9 +110,7 @@ public final class CurrencyService {
             return;
         }
         if (def.kind() == Kind.VAULT) {
-            if (vault != null) {
-                vault.deposit(player, cost.amount());
-            }
+            vault.deposit(player, cost.amount());
         } else if (def.giveCommand() != null && !def.giveCommand().isBlank()) {
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(), fill(def.giveCommand(), player, cost.amount()));
         }
@@ -163,19 +161,6 @@ public final class CurrencyService {
             return digits.length() == 0 ? 0 : Double.parseDouble(digits.toString());
         } catch (NumberFormatException e) {
             return 0;
-        }
-    }
-
-    private VaultHook resolveVault() {
-        if (Bukkit.getPluginManager().getPlugin("Vault") == null) {
-            return null;
-        }
-        try {
-            Class.forName("net.milkbowl.vault.economy.Economy");
-            VaultHook hook = new VaultHook();
-            return hook.isReady() ? hook : null;
-        } catch (Throwable notVault) {
-            return null;
         }
     }
 }

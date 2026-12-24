@@ -309,6 +309,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         }
         if (store is SqlStorage) {
             releaseIslandClaims(store, "left from the last run")
+            releaseLeftPlayers(store)
         }
         if (store is EcoStorage && !migrateSqliteIfPresent(store)) {
             logger.severe("Disabling RoyalSkyblock rather than running on incomplete data.")
@@ -331,6 +332,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.worldRules = IslandWorldRules(this)
         this.stateService = PlayerStateService(this, store)
         this.gamemodeManager = GamemodeManager(this)
+        this.vaultHook = VaultHook(this)
         this.currencyService = CurrencyService(this)
         this.upgradeManager = UpgradeManager(this)
         this.levelService = LevelService(this)
@@ -338,7 +340,6 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.unloadService = IslandUnloadService(this)
         this.islandScanner = IslandScanner(this)
         this.profileManager = ProfileManager(this, store, stateService)
-        this.vaultHook = resolveVault()
         this.bankLevels = BankLevelManager(this)
         this.bankService = BankService(this, bankLevels, vaultHook)
         EconGuardHook.resolve(logger)?.let { bankService!!.setAuditSink(it) }
@@ -477,6 +478,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     @Volatile
     private var heartbeatQueued = false
 
+    // how many more heartbeats look for players a crash left behind; database thread
+    private var leftoverPasses = 3
+
     // On the database thread; a heartbeat still queued there makes the next one skip. Renews this server's
     // island claims, and unloads any island another server took meanwhile (its claim lapsed while the database
     // was unreachable). On an error everything stays loaded and the next beat tries again.
@@ -492,18 +496,37 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         executor.submit("heartbeat", Runnable {
             try {
                 sql.handoff().heartbeat()
+                if (leftoverPasses > 0) {
+                    // straight after the refresh above, so no player who is on here now can be freed
+                    leftoverPasses--
+                    releaseLeftPlayers(sql)
+                }
                 profileManager?.retryReleases()
                 sql.hosts().renewAll()
                 val lost = hosted - sql.hosts().heldBy()
                 if (lost.isNotEmpty()) {
                     executor.mainThread().execute { islands.hostLost(lost) }
                 }
+                sql.duplicates().beat()
             } catch (e: SQLException) {
-                logger.warning("Heartbeat failed, island claims not renewed: ${e.message}")
+                logger.warning("Heartbeat failed, island claims may not be renewed: ${e.message}")
             } finally {
                 heartbeatQueued = false
             }
         })
+    }
+
+    // Players this server still had when it crashed: other servers keep them out until these rows go stale. Only
+    // rows nobody refreshed for a while are freed, so after a quick restart the first heartbeats get the rest.
+    private fun releaseLeftPlayers(sql: SqlStorage) {
+        try {
+            val released = sql.handoff().releaseLeftovers()
+            if (released > 0) {
+                logger.info("Released $released player(s) this server still had when it stopped without saving them.")
+            }
+        } catch (e: SQLException) {
+            logger.warning("Could not release players left from the last run; they free themselves: ${e.message}")
+        }
     }
 
     private fun releaseIslandClaims(sql: SqlStorage, why: String) {
@@ -685,18 +708,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     /** The player's Vault wallet balance (0 if no economy). */
     fun purseBalance(player: Player): Double = vaultHook?.balance(player) ?: 0.0
 
-    // only links net.milkbowl.vault.* when Vault is present
-    private fun resolveVault(): VaultHook? {
-        if (server.pluginManager.getPlugin("Vault") == null) {
-            return null
-        }
-        return try {
-            Class.forName("net.milkbowl.vault.economy.Economy")
-            VaultHook().takeIf { it.isReady }
-        } catch (notVault: Throwable) {
-            null
-        }
-    }
+    /** The server's money; usable, and simply not ready, without Vault. Null only before the plugin has started. */
+    fun vault(): VaultHook? = vaultHook
 
     // whether WorldEdit/FAWE is on the classpath, so the WE schematic impl can load
     private fun worldEditAvailable(): Boolean {
