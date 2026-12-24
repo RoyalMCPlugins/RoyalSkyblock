@@ -25,8 +25,6 @@ repositories {
     exclusiveContent {
         forRepositories(
             maven("https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven"),
-            // royal-common-dev: dev branch only, goes with the -dev version below before this reaches main
-            maven("https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven-dev"),
         )
         filter { includeGroup("com.github.joogiebear") }
     }
@@ -57,7 +55,7 @@ dependencies {
 
     // Shared storage helpers of the Royal plugins (transactions, schema version, leases, player hand-off).
     // Shaded and relocated below.
-    implementation("com.github.joogiebear:royal-common:2026.52.0-dev.2")
+    implementation("com.github.joogiebear:royal-common:2026.52.0")
 
     compileOnly("org.jetbrains:annotations:26.0.2")
     compileOnly("org.jetbrains.kotlin:kotlin-stdlib:2.3.0")
