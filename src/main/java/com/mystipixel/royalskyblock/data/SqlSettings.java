@@ -20,6 +20,16 @@ public record SqlSettings(SqlStorage.Type type, String jdbcUrl, String driver, S
     public static final String MYSQL_DRIVER = "com.mysql.cj.jdbc.Driver";
     public static final String SQLITE_DRIVER = "org.sqlite.JDBC";
 
+    private static final String DEFAULT_PROPERTIES = "useSSL=false&characterEncoding=utf8&allowPublicKeyRetrieval=true";
+    // what config.yml shipped with before: without the key option MySQL 8.4 refuses a login by password
+    private static final String OLD_DEFAULT_PROPERTIES = "useSSL=false&characterEncoding=utf8";
+
+    /** The connection options of {@code storage.mysql}. The old shipped line counts as the new one; the file is left alone. */
+    public static String mysqlProperties(ConfigurationSection mysql) {
+        String configured = mysql.getString("properties", DEFAULT_PROPERTIES).trim();
+        return configured.equals(OLD_DEFAULT_PROPERTIES) ? DEFAULT_PROPERTIES : configured;
+    }
+
     public static SqlSettings fromConfig(ConfigurationSection storage, String serverId, File dataFolder) {
         if (storage == null) {
             storage = new YamlConfiguration();
@@ -31,7 +41,7 @@ public record SqlSettings(SqlStorage.Type type, String jdbcUrl, String driver, S
                 my = storage.createSection("mysql");
             }
             String url = "jdbc:mysql://" + my.getString("host", "localhost") + ":" + my.getInt("port", 3306)
-                    + "/" + my.getString("database", "royalskyblock") + "?" + my.getString("properties", "useSSL=false");
+                    + "/" + my.getString("database", "royalskyblock") + "?" + mysqlProperties(my);
             return new SqlSettings(SqlStorage.Type.MYSQL, url, MYSQL_DRIVER, my.getString("username", "root"),
                     my.getString("password", ""), Math.max(1, my.getInt("pool-size", 10)), new Properties(),
                     serverId, dataFolder);

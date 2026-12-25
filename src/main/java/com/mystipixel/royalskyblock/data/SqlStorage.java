@@ -3,11 +3,15 @@ package com.mystipixel.royalskyblock.data;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.Gamemode;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
+import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.ProfileNotes;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
+import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
 import com.mystipixel.royalcommon.storage.PlayerHandoff;
 import com.mystipixel.royalcommon.storage.SchemaTooNewException;
@@ -48,7 +52,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 5;
+    static final int SCHEMA_VERSION = 8;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -116,9 +120,9 @@ public final class SqlStorage implements Storage {
             this.dataSource = new HikariDataSource(hikari);
             this.tx = new TxRunner(dataSource);
             this.bankTx = type == Type.MYSQL ? new TxRunner(dataSource, 1) : tx;
-            migrate();
             this.handoff = new PlayerHandoff(tx, "rsb", settings.serverId(), HANDOFF_STALE);
-            handoff.createTable();
+            handoff.createTable();   // before migrate(), which adds a column to it
+            migrate();
             this.duplicates = new DuplicateServerCheck(tx, "rsb", settings.serverId(), logger);
             duplicates.createTable();
             this.hosts = new IslandHostLock(tx, settings.serverId(), hostTtl);
@@ -162,6 +166,15 @@ public final class SqlStorage implements Storage {
             if (from < 5) {
                 addColumnIfMissing(c, "islands", "guests", "TEXT");   // null = none; MySQL allows no default here
             }
+            if (from < 6) {
+                addColumnIfMissing(c, "profile_data", "notes", "TEXT");
+            }
+            if (from < 7) {
+                createCoopHistoryTable(c);
+            }
+            if (from < 8) {
+                createNetworkTables(c);
+            }
         });
         if (before < SCHEMA_VERSION) {
             logger.info("Database schema migrated from version " + before + " to " + SCHEMA_VERSION + ".");
@@ -174,6 +187,11 @@ public final class SqlStorage implements Storage {
 
     public DataSource dataSource() {
         return dataSource;
+    }
+
+    /** Player sessions for servers behind a proxy. Only used with {@code network.enabled}. */
+    public PlayerSessions sessions() {
+        return new PlayerSessions(tx, settings.serverId(), HANDOFF_STALE);
     }
 
     public PlayerHandoff handoff() {
@@ -310,6 +328,40 @@ public final class SqlStorage implements Storage {
                     + ", PRIMARY KEY (profile_id, target_uuid, voter_uuid))");
         }
         createIndexIfMissing(c, "idx_coop_forfeits_expires", "coop_forfeits", "expires_at");
+    }
+
+    private void createCoopHistoryTable(Connection c) throws SQLException {
+        String id = mysql() ? "VARCHAR(36)" : "TEXT";
+        String name = mysql() ? "VARCHAR(32)" : "TEXT";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_history (id "
+                    + (mysql() ? "BIGINT PRIMARY KEY AUTO_INCREMENT" : "INTEGER PRIMARY KEY AUTOINCREMENT")
+                    + ", profile_id " + id + " NOT NULL, type " + name + " NOT NULL, player_uuid " + id + " NOT NULL"
+                    + ", player_name " + name + " NOT NULL, actor_uuid " + id + ", actor_name " + name
+                    + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
+        }
+        createIndexIfMissing(c, "idx_coop_history_profile", "coop_history", "profile_id, id");
+    }
+
+    // see PlayerSessions; the invites are used without a proxy too
+    private void createNetworkTables(Connection c) throws SQLException {
+        String id = mysql() ? "VARCHAR(36)" : "TEXT";
+        String server = mysql() ? "VARCHAR(64)" : "TEXT";
+        String text = mysql() ? "VARCHAR(255)" : "TEXT";
+        String time = mysql() ? "BIGINT" : "INTEGER";
+        addColumnIfMissing(c, PlayerSessions.TABLE, "epoch", time + " NOT NULL DEFAULT 0");
+        addColumnIfMissing(c, PlayerSessions.TABLE, "run_id", id);
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS " + PlayerSessions.REQUESTS + " (uuid " + id + " NOT NULL, server_id "
+                    + server + " NOT NULL, state " + server + " NOT NULL, reason " + text + ", expires_at " + time
+                    + " NOT NULL, PRIMARY KEY (uuid, server_id))");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS " + PlayerSessions.ARRIVALS + " (uuid " + id
+                    + " NOT NULL PRIMARY KEY, server_id " + server + " NOT NULL, kind " + server + " NOT NULL, profile_id "
+                    + id + ", name " + text + " NOT NULL, expires_at " + time + " NOT NULL)");
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS coop_invites (player_uuid " + id + " NOT NULL PRIMARY KEY, profile_id "
+                    + id + " NOT NULL, inviter_uuid " + id + " NOT NULL, inviter_name " + text + " NOT NULL, expires_at "
+                    + time + " NOT NULL)");
+        }
     }
 
     // ADD COLUMN unless the metadata says it exists. Throws: a half-migrated schema breaks every read, and the
@@ -960,6 +1012,10 @@ public final class SqlStorage implements Storage {
                     st.setString(1, id.toString());
                     st.executeUpdate();
                 }
+                try (PreparedStatement st = c.prepareStatement("DELETE FROM coop_history WHERE profile_id = ?")) {
+                    st.setString(1, id.toString());
+                    st.executeUpdate();
+                }
                 try (PreparedStatement st = c.prepareStatement("DELETE FROM profiles WHERE id = ?")) {
                     st.setString(1, id.toString());
                     st.executeUpdate();
@@ -1141,20 +1197,26 @@ public final class SqlStorage implements Storage {
     }
 
     public void setActiveProfile(UUID player, UUID profileId) {
-        String sql = mysql()
-                ? "INSERT INTO player_state (uuid, active_profile) VALUES (?,?) ON DUPLICATE KEY UPDATE active_profile=VALUES(active_profile)"
-                : "INSERT INTO player_state (uuid, active_profile) VALUES (?,?) ON CONFLICT(uuid) DO UPDATE SET active_profile=excluded.active_profile";
-        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
-            st.setString(1, player.toString());
-            st.setString(2, profileId == null ? null : profileId.toString());
-            st.executeUpdate();
+        try (Connection c = dataSource.getConnection()) {
+            writeActiveProfile(c, tx.dialect(), player, profileId);
         } catch (SQLException e) {
             logger.severe("Could not set active profile for " + player + ": " + e.getMessage());
         }
     }
 
+    static void writeActiveProfile(Connection c, Dialect dialect, UUID player, UUID profileId) throws SQLException {
+        String sql = dialect == Dialect.MYSQL
+                ? "INSERT INTO player_state (uuid, active_profile) VALUES (?,?) ON DUPLICATE KEY UPDATE active_profile=VALUES(active_profile)"
+                : "INSERT INTO player_state (uuid, active_profile) VALUES (?,?) ON CONFLICT(uuid) DO UPDATE SET active_profile=excluded.active_profile";
+        try (PreparedStatement st = c.prepareStatement(sql)) {
+            st.setString(1, player.toString());
+            st.setString(2, profileId == null ? null : profileId.toString());
+            st.executeUpdate();
+        }
+    }
+
     public @Nullable ProfileData getProfileData(UUID profileId, UUID playerUuid) {
-        String sql = "SELECT inventory, ender_chest, exp_level, exp_progress, health, food, saturation "
+        String sql = "SELECT inventory, ender_chest, exp_level, exp_progress, health, food, saturation, notes "
                 + "FROM profile_data WHERE profile_id = ? AND player_uuid = ?";
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, profileId.toString());
@@ -1165,7 +1227,7 @@ public final class SqlStorage implements Storage {
                 }
                 return new ProfileData(rs.getBytes("inventory"), rs.getBytes("ender_chest"),
                         rs.getInt("exp_level"), rs.getFloat("exp_progress"), rs.getDouble("health"),
-                        rs.getInt("food"), rs.getFloat("saturation"));
+                        rs.getInt("food"), rs.getFloat("saturation"), ProfileNotes.decode(rs.getString("notes")));
             }
         } catch (SQLException e) {
             // null means "no row" and loads an empty slate, which the next save would write over the real row
@@ -1174,14 +1236,25 @@ public final class SqlStorage implements Storage {
     }
 
     public boolean saveProfileData(UUID profileId, UUID playerUuid, ProfileData data) {
-        String sql = mysql()
-                ? "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation) "
-                + "VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE inventory=VALUES(inventory), ender_chest=VALUES(ender_chest), "
-                + "exp_level=VALUES(exp_level), exp_progress=VALUES(exp_progress), health=VALUES(health), food=VALUES(food), saturation=VALUES(saturation)"
-                : "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation) "
-                + "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(profile_id, player_uuid) DO UPDATE SET inventory=excluded.inventory, ender_chest=excluded.ender_chest, "
-                + "exp_level=excluded.exp_level, exp_progress=excluded.exp_progress, health=excluded.health, food=excluded.food, saturation=excluded.saturation";
-        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+        try (Connection c = dataSource.getConnection()) {
+            writeProfileData(c, tx.dialect(), profileId, playerUuid, data);
+            return true;
+        } catch (SQLException e) {
+            logger.severe("Could not save profile data " + profileId + "/" + playerUuid + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    static void writeProfileData(Connection c, Dialect dialect, UUID profileId, UUID playerUuid, ProfileData data)
+            throws SQLException {
+        String sql = dialect == Dialect.MYSQL
+                ? "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation, notes) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE inventory=VALUES(inventory), ender_chest=VALUES(ender_chest), "
+                + "exp_level=VALUES(exp_level), exp_progress=VALUES(exp_progress), health=VALUES(health), food=VALUES(food), saturation=VALUES(saturation), notes=COALESCE(VALUES(notes), notes)"
+                : "INSERT INTO profile_data (profile_id, player_uuid, inventory, ender_chest, exp_level, exp_progress, health, food, saturation, notes) "
+                + "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(profile_id, player_uuid) DO UPDATE SET inventory=excluded.inventory, ender_chest=excluded.ender_chest, "
+                + "exp_level=excluded.exp_level, exp_progress=excluded.exp_progress, health=excluded.health, food=excluded.food, saturation=excluded.saturation, notes=COALESCE(excluded.notes, notes)";
+        try (PreparedStatement st = c.prepareStatement(sql)) {
             st.setString(1, profileId.toString());
             st.setString(2, playerUuid.toString());
             st.setBytes(3, data.inventory());
@@ -1191,11 +1264,8 @@ public final class SqlStorage implements Storage {
             st.setDouble(7, data.health());
             st.setInt(8, data.food());
             st.setFloat(9, data.saturation());
+            st.setString(10, ProfileNotes.encode(data.notes()));
             st.executeUpdate();
-            return true;
-        } catch (SQLException e) {
-            logger.severe("Could not save profile data " + profileId + "/" + playerUuid + ": " + e.getMessage());
-            return false;
         }
     }
 
@@ -1476,6 +1546,50 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
+    public void addCoopEvent(UUID profileId, CoopEvent event) {
+        String what = "add " + event.type() + " to the history of coop " + profileId;
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "INSERT INTO coop_history (profile_id, type, player_uuid, player_name, actor_uuid, actor_name, created_at)"
+                        + " VALUES (?,?,?,?,?,?,?)")) {
+            st.setString(1, profileId.toString());
+            st.setString(2, event.type().name());
+            st.setString(3, event.player().toString());
+            st.setString(4, event.playerName());
+            st.setString(5, event.actor() == null ? null : event.actor().toString());
+            st.setString(6, event.actorName());
+            st.setLong(7, event.at());
+            st.executeUpdate();
+        } catch (SQLException e) {
+            logger.warning("Could not " + what + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public List<CoopEvent> getCoopHistory(UUID profileId, int limit) {
+        List<CoopEvent> out = new ArrayList<>();
+        // by id, not time: the clocks of servers sharing the database can differ
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT type, player_uuid, player_name, actor_uuid, actor_name, created_at FROM coop_history"
+                        + " WHERE profile_id = ? ORDER BY id DESC LIMIT ?")) {
+            st.setString(1, profileId.toString());
+            st.setInt(2, Math.max(1, limit));
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    CoopEvent.Type type = CoopEvent.Type.byName(rs.getString(1));
+                    if (type != null) {
+                        String actor = rs.getString(4);
+                        out.add(new CoopEvent(type, UUID.fromString(rs.getString(2)), rs.getString(3),
+                                actor == null ? null : UUID.fromString(actor), rs.getString(5), rs.getLong(6)));
+                    }
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read the history of coop " + profileId + ": " + e.getMessage(), e);
+        }
+    }
+
+    @Override
     public long lastSeen(UUID player) {
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
                 "SELECT updated_at FROM " + handoff.table() + " WHERE uuid = ?")) {
@@ -1495,6 +1609,111 @@ public final class SqlStorage implements Storage {
                     && profileId.equals(getActiveProfile(player));
         } catch (SQLException e) {
             throw new StorageException("Could not check where " + player + " is online: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public boolean keepsInvites() {
+        return true;
+    }
+
+    @Override
+    public void putInvite(CoopInvite invite, java.time.Duration valid) {
+        try {
+            tx.inTransaction(t -> {
+                try (PreparedStatement st = t.connection().prepareStatement(
+                        "DELETE FROM coop_invites WHERE player_uuid = ?")) {
+                    bind(st, invite.player());
+                    st.executeUpdate();
+                }
+                try (PreparedStatement st = t.connection().prepareStatement("INSERT INTO coop_invites (player_uuid,"
+                        + " profile_id, inviter_uuid, inviter_name, expires_at) VALUES (?, ?, ?, ?, "
+                        + tx.dialect().nowMillis() + " + ?)")) {
+                    bind(st, invite.player(), invite.profileId(), invite.inviter(), invite.inviterName(), valid.toMillis());
+                    st.executeUpdate();
+                }
+                return null;
+            });
+        } catch (SQLException e) {
+            throw new StorageException("Could not store a coop invite: " + e.getMessage(), e);
+        }
+    }
+
+    private CoopInvite invite(ResultSet row) throws SQLException {
+        return new CoopInvite(UUID.fromString(row.getString(1)), UUID.fromString(row.getString(2)),
+                UUID.fromString(row.getString(3)), row.getString(4), row.getLong(5), row.getInt(6) == 0);
+    }
+
+    private String inviteColumns() {
+        return "SELECT player_uuid, profile_id, inviter_uuid, inviter_name, expires_at, CASE WHEN expires_at >= "
+                + tx.dialect().nowMillis() + " THEN 1 ELSE 0 END FROM coop_invites";
+    }
+
+    @Override
+    public @Nullable CoopInvite takeInvite(UUID player) {
+        try {
+            return tx.inTransaction(t -> {
+                CoopInvite found = null;
+                try (PreparedStatement st = t.connection().prepareStatement(inviteColumns() + " WHERE player_uuid = ?"
+                        + (mysql() ? " FOR UPDATE" : ""))) {
+                    bind(st, player);
+                    try (ResultSet row = st.executeQuery()) {
+                        if (row.next()) {
+                            found = invite(row);
+                        }
+                    }
+                }
+                try (PreparedStatement st = t.connection().prepareStatement(
+                        "DELETE FROM coop_invites WHERE player_uuid = ?")) {
+                    bind(st, player);
+                    st.executeUpdate();
+                }
+                return found;
+            });
+        } catch (SQLException e) {
+            throw new StorageException("Could not read the coop invite of " + player + ": " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void dropInvites(UUID profileId) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement st = c.prepareStatement("DELETE FROM coop_invites WHERE profile_id = ?")) {
+            bind(st, profileId);
+            st.executeUpdate();
+        } catch (SQLException e) {
+            throw new StorageException("Could not delete the coop invites of " + profileId + ": " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public List<CoopInvite> openInvites() {
+        List<CoopInvite> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(inviteColumns()
+                + " WHERE expires_at >= " + tx.dialect().nowMillis()); ResultSet row = st.executeQuery()) {
+            while (row.next()) {
+                out.add(invite(row));
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not read the coop invites: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public List<ProfileMember> membersNamed(String name) {
+        List<ProfileMember> out = new ArrayList<>();
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT DISTINCT uuid, name FROM profile_members WHERE LOWER(name) = LOWER(?)")) {
+            bind(st, name);
+            try (ResultSet row = st.executeQuery()) {
+                while (row.next()) {
+                    out.add(new ProfileMember(UUID.fromString(row.getString(1)), row.getString(2), IslandRole.MEMBER, 0));
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new StorageException("Could not look up " + name + ": " + e.getMessage(), e);
         }
     }
 

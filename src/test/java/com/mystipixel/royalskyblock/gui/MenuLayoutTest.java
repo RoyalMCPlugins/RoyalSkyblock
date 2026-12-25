@@ -29,13 +29,14 @@ class MenuLayoutTest {
             "core/main", "core/confirm-delete",
             "profile/profiles", "profile/create-profile",
             "island/manage", "island/settings", "island/upgrades", "island/visit",
-            "coop/coop", "coop/coop-invite", "coop/coop-member",
+            "coop/coop", "coop/coop-invite", "coop/coop-member", "coop/coop-history",
             "bank/bank-hub", "bank/bank-personal", "bank/coop-bank", "bank/coop-bank-txns",
             "level/level", "level/top", "level/perks");
 
     // code-placed items that are never shown together, so they may share a slot
     private static final List<Set<String>> ALTERNATES = List.of(
             Set.of("buttons.promote", "buttons.demote"),
+            Set.of("buttons.transfer", "buttons.takeover"),
             Set.of("buttons.claim-interest", "buttons.interest-waiting", "buttons.interest-not-started"),
             Set.of("buttons.upgrade", "buttons.maxed"));
 

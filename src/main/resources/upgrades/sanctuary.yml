@@ -10,7 +10,7 @@
 #  Per tier (1, 2, 3, ...):
 #    value      : the effect number at that tier
 #    cost       : pay this, then wait `time`            (e.g. 5000 coins)
-#    skip-cost  : pay this instead to finish instantly
+#    skip-cost  : pay this on top of the cost to skip the wait
 #    time       : the wait: 2d / 4h / 30m / 45s / 0    (0 = instant)
 #    effects    : OPTIONAL libreforge chain granted while the island is at this tier.
 #                 Applies to anyone standing on the island. Only the CURRENT tier's
@@ -64,7 +64,8 @@ tiers:
         args:
           effect: speed
           level: 1
-      # From here the track stops being potions and starts touching EcoSkills.
+      # From here the track also raises EcoSkills stats. Without EcoSkills those lines are left out
+      # and the tier gives its potion effects only.
       - id: multiply_all_stats
         args:
           multiplier: 1.1

@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.upgrade;
 
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.config.PluginEffects;
 import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalskyblock.data.Storage;
@@ -221,6 +222,28 @@ public final class UpgradeManager {
      * completes on the main thread.
      */
     public CompletableFuture<PurchaseResult> start(Player player, Island island, UpgradeDef def) {
+        return paying(player, begin(player, island, def));
+    }
+
+    // players with a purchase running, and how many: a charge or refund may still come
+    private final Map<UUID, Integer> paying = new ConcurrentHashMap<>();
+
+    /** Whether a purchase of this player's is still running (its money may yet move). */
+    public boolean paying(UUID player) {
+        return paying.containsKey(player);
+    }
+
+    private CompletableFuture<PurchaseResult> paying(Player player, CompletableFuture<PurchaseResult> purchase) {
+        UUID uuid = player.getUniqueId();
+        if (purchase.isDone()) {
+            return purchase;
+        }
+        paying.merge(uuid, 1, Integer::sum);
+        return purchase.whenComplete((result, error) ->
+                paying.computeIfPresent(uuid, (key, count) -> count > 1 ? count - 1 : null));
+    }
+
+    private CompletableFuture<PurchaseResult> begin(Player player, Island island, UpgradeDef def) {
         int current = island.upgradeTier(def.key());
         UpgradeTier next = current >= def.maxTier() ? null : def.nextTier(current);
         if (next == null) {
@@ -289,6 +312,10 @@ public final class UpgradeManager {
 
     /** Pay the skip cost to finish an in-progress upgrade now. The future completes on the main thread. */
     public CompletableFuture<PurchaseResult> skip(Player player, Island island, UpgradeDef def) {
+        return paying(player, payToSkip(player, island, def));
+    }
+
+    private CompletableFuture<PurchaseResult> payToSkip(Player player, Island island, UpgradeDef def) {
         UUID islandId = island.id();
         return onDb("read upgrade timer", () -> plugin.storage().getPending(islandId)).thenCompose(rows -> {
             PendingUpgrade pu = rows.stream().filter(p -> p.upgradeKey().equals(def.key())).findFirst().orElse(null);
@@ -323,14 +350,15 @@ public final class UpgradeManager {
                     refreshPending(islandId);
                     return PurchaseResult.NOT_IN_PROGRESS;
                 }
-                finished(pu);
+                finished(pu, player.getUniqueId());
                 return PurchaseResult.COMPLETED;
             });
         });
     }
 
-    // main thread: an upgrade finished in the database; apply it to the cached island and tell its members
-    private void finished(PendingUpgrade pu) {
+    // main thread: an upgrade finished in the database; apply it to the cached island and tell its members, but not
+    // whoever skipped the wait: they get their own message
+    private void finished(PendingUpgrade pu, @Nullable UUID skippedBy) {
         pending.remove(pkey(pu.islandId(), pu.upgradeKey()));
         UpgradeDef def = get(pu.upgradeKey());
         Island island;
@@ -346,7 +374,7 @@ public final class UpgradeManager {
             return;
         }
         applyTier(island, def, pu.targetTier());
-        notifyMembers(island, def, pu.targetTier());
+        notifyMembers(island, def, pu.targetTier(), skippedBy);
     }
 
     /**
@@ -380,7 +408,7 @@ public final class UpgradeManager {
                         plugin.getLogger().warning("Could not finish elapsed upgrades: " + error.getMessage());
                         return;
                     }
-                    completed.forEach(this::finished);
+                    completed.forEach(done -> finished(done, null));
                 });
     }
 
@@ -432,13 +460,13 @@ public final class UpgradeManager {
         return value > 0 ? (int) value : null;
     }
 
-    private void notifyMembers(Island island, UpgradeDef def, int tier) {
+    private void notifyMembers(Island island, UpgradeDef def, int tier, @Nullable UUID except) {
         Profile profile = plugin.profiles().getProfile(island.profileId());
         if (profile == null) {
             return;
         }
         for (ProfileMember m : profile.members()) {
-            Player online = Bukkit.getPlayer(m.uuid());
+            Player online = m.uuid().equals(except) ? null : Bukkit.getPlayer(m.uuid());
             if (online != null) {
                 plugin.messages().send(online, "upgrade.completed", "upgrade", def.displayName(), "tier", String.valueOf(tier));
             }
@@ -551,6 +579,13 @@ public final class UpgradeManager {
                         plugin.getLogger().warning(where + "can't be bought, along with any tier after it, until"
                                 + " the value above is fixed. Islands that already have it keep it.");
                     }
+                    String needed = effect == UpgradeEffect.NONE
+                            ? PluginEffects.uselessWithout(t, PluginEffects::installed) : null;
+                    if (needed != null && purchasable < 0) {
+                        purchasable = n - 1;
+                        plugin.getLogger().warning(where + "can't be bought, along with any tier after it: it does"
+                                + " nothing without " + needed + ".");
+                    }
                     tiers.add(new UpgradeTier(n, t.getDouble("value"),
                             cost != null ? cost : new Cost("", 0), skipCost != null ? skipCost : new Cost("", 0),
                             Math.max(0, time), List.copyOf(t.getStringList("unlock-commands"))));
@@ -632,7 +667,12 @@ public final class UpgradeManager {
                     + "unlock-commands were skipped: the island's owner could not be resolved.");
             return;
         }
-        for (String command : reached.unlockCommands()) {
+        plugin.currency().reward(profile.owner(), owner, "upgrade-reward", def.key() + " tier " + tier,
+                () -> runUnlockCommands(island, def, tier, owner, reached.unlockCommands()));
+    }
+
+    private void runUnlockCommands(Island island, UpgradeDef def, int tier, String owner, List<String> commands) {
+        for (String command : commands) {
             String parsed = command.replace("%owner%", owner)
                     .replace("%tier%", String.valueOf(tier))
                     .replace("%value%", String.valueOf((int) def.valueAt(tier)))

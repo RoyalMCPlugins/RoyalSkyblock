@@ -1,7 +1,9 @@
 package com.mystipixel.royalskyblock.profile;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.data.ProfileRows;
 import com.mystipixel.royalskyblock.data.Storage;
+import com.mystipixel.royalskyblock.network.PlayerSwitches;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.io.BukkitObjectInputStream;
@@ -31,6 +33,8 @@ public final class PlayerStateService {
     // empty replacement inventory never overwrites the stored row. Cleared on the next successful load.
     private final java.util.Set<UUID> loadFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+    private final CarriedNotes notes = new CarriedNotes();
+
     private final ProfileRowWriter rows;
 
     public PlayerStateService(RoyalSkyblockPlugin plugin, Storage storage) {
@@ -43,13 +47,50 @@ public final class PlayerStateService {
         return rows;
     }
 
+    CarriedNotes notes() {
+        return notes;
+    }
+
+    // with several servers, a save counts only while this one has the player
+    private ProfileRows target(Player player) {
+        PlayerSwitches network = plugin.network();
+        return network == null ? storage::saveProfileData : network.rows(player.getUniqueId());
+    }
+
+    /**
+     * What the player carries, for a write outside this class that is their last here; saves still queued are
+     * skipped. Null when it may not be saved. Main thread.
+     *
+     * @param written how that write ends
+     */
+    @Nullable ProfileData lastState(Player player, UUID profileId, CompletableFuture<Boolean> written) {
+        ProfileData data = capture(player, profileId);
+        if (data != null) {
+            rows.handOff(profileId, player.getUniqueId(), written);
+        }
+        return data;
+    }
+
+    /** Takes off the player everything {@link #lastState} saved. */
+    void empty(Player player) {
+        ItemStack[] carried = player.getInventory().getContents();
+        ItemStack[] left = new ItemStack[carried.length];
+        // what stays belongs to them or another plugin, see keepWithPlayer; nothing is restored, so nothing is displaced
+        keepWithPlayer(left, carried, externallyManagedSlots(), PlayerStateService::keptAcrossProfiles);
+        player.getInventory().setContents(left);
+        player.getEnderChest().clear();
+        player.setLevel(0);
+        player.setExp(0f);
+        player.updateInventory();
+    }
+
     /** Capture the player's current state into {@code profileId}'s saved data + eco shadow. */
     public boolean save(Player player, UUID profileId) {
         ProfileData data = capture(player, profileId);
         if (data == null) {
             return false;
         }
-        boolean written = rows.saveNow(profileId, player.getUniqueId(), data);
+        boolean written = rows.saveNow(profileId, player.getUniqueId(), data, target(player));
         plugin.eco().save(player.getUniqueId(), profileId);
         // the native bank is keyed by (profile, player), so it is already per-profile
         return written;
@@ -69,7 +110,7 @@ public final class PlayerStateService {
         if (data == null) {
             return CompletableFuture.completedFuture(false);
         }
-        CompletableFuture<Boolean> written = rows.saveLaterTracked(profileId, player.getUniqueId(), data);
+        CompletableFuture<Boolean> written = rows.saveLaterTracked(profileId, player.getUniqueId(), data, target(player));
         plugin.eco().save(player.getUniqueId(), profileId);
         return written;
     }
@@ -138,7 +179,8 @@ public final class PlayerStateService {
                 player.getExp(),
                 player.getHealth(),
                 player.getFoodLevel(),
-                player.getSaturation());
+                player.getSaturation(),
+                notes.toSave(player.getUniqueId(), profileId));
     }
 
     // effects this long are kept up by a plugin or an admin, not brewed; clearing them would switch a perk off
@@ -179,6 +221,7 @@ public final class PlayerStateService {
         // player so save() keeps the stored row, and tell them.
         if ((data.inventory() != null && restored == null) || (data.enderChest() != null && chest == null)) {
             loadFailed.add(player.getUniqueId());
+            notes.forget(player.getUniqueId());
             player.getInventory().clear();
             player.getEnderChest().clear();
             player.updateInventory();
@@ -188,6 +231,7 @@ public final class PlayerStateService {
             return;
         }
         loadFailed.remove(player.getUniqueId());
+        notes.loaded(player.getUniqueId(), profileId, data.notes());
         List<ItemStack> displaced = keepWithPlayer(restored, player.getInventory().getContents(),
                 externallyManagedSlots(), PlayerStateService::keptAcrossProfiles);
         player.getInventory().setContents(restored);

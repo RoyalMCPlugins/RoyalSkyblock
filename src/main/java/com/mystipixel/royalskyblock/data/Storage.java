@@ -4,7 +4,9 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.bank.BankTxn;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
+import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -188,12 +190,46 @@ public interface Storage {
     /** Drops every vote against and by a member who is gone. */
     void clearKickVotes(UUID profileId, UUID member);
 
+    /** Adds to a coop's history. A failure is only logged: what it describes has already happened. */
+    void addCoopEvent(UUID profileId, CoopEvent event);
+
+    /** The coop's latest history, newest first. Throws {@link StorageException}. */
+    List<CoopEvent> getCoopHistory(UUID profileId, int limit);
+
     /**
      * When any server sharing this store last had the player online, in epoch milliseconds; 0 when the store
      * doesn't record that. Throws {@link StorageException}.
      */
     default long lastSeen(UUID player) {
         return 0L;
+    }
+
+    /** Whether coop invites are stored here; otherwise the server they were sent on keeps them in memory. */
+    default boolean keepsInvites() {
+        return false;
+    }
+
+    /** Stores an invite, replacing the player's last one. */
+    default void putInvite(CoopInvite invite, java.time.Duration valid) {
+        throw new UnsupportedOperationException();
+    }
+
+    /** Removes the player's invite and returns it, also when it has run out; null when there is none. */
+    default @Nullable CoopInvite takeInvite(UUID player) {
+        return null;
+    }
+
+    default void dropInvites(UUID profileId) {
+    }
+
+    /** Every invite that can still be accepted. */
+    default List<CoopInvite> openInvites() {
+        return List.of();
+    }
+
+    /** Players on any profile's roster with this name, ignoring case; two after a name changed hands. */
+    default List<ProfileMember> membersNamed(String name) {
+        return List.of();
     }
 
     /**

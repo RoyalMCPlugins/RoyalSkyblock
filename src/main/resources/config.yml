@@ -33,6 +33,7 @@ storage:
   # the file is left alone and the plugin refuses to start.
   type: sqlite
   # This server's name in a shared database (letters, digits, dots, dashes, underscores; up to 64).
+  # With network.enabled it has to be the server's name in the proxy.
   # Players are told an island is "hosted on <server-id>". Blank: a random id is generated and kept
   # in server-id.txt. Give every server its own id; a copied server folder copies that file too.
   server-id: ""
@@ -46,7 +47,17 @@ storage:
     password: ""
     pool-size: 10
     # JDBC properties appended to the connection URL (query-string form, same as the rest of the suite).
-    properties: "useSSL=false&characterEncoding=utf8"
+    properties: "useSSL=false&characterEncoding=utf8&allowPublicKeyRetrieval=true"
+
+# Several servers behind one proxy (Velocity or BungeeCord)
+network:
+  # true: players can change between the servers with everything they have, are sent to the server that
+  # has an island open when they go there, and can be invited to a coop from another server.
+  # Turn it on for every server sharing the database, after reading "Several servers, one database" in the
+  # README. It needs storage.type: mysql, world.slime-data-source: mysql, storage.server-id set to the
+  # server's name in the proxy, and eco 2026.48 or newer storing its data in one shared database.
+  # Not together with RoyalGarden yet. If something is missing the log says so and it stays off. Needs a restart.
+  enabled: false
 
 # World backend (Advanced Slime Paper)
 world:
@@ -103,7 +114,8 @@ island:
   # What a visitor may do on someone else's island (coop members are not restricted).
   #   read-only  Walk around, open doors, press buttons, sit in boats. Cannot take
   #              or change anything (containers, item frames, armour stands,
-  #              animals, dropped items, crops). Default.
+  #              animals, dropped items, crops). Default. An island owner can let
+  #              visitors pick up items or use the animals in /is settings.
   #   strict     Every interaction is refused, including doors.
   #
   # Either way a visitor cannot break, place, or use buckets.
@@ -267,9 +279,12 @@ coop:
     # vote only: days before someone who joined after the player has a say about them, so nobody can invite
     # an alt to get a member out. Until then they are not counted at all. 0 = at once.
     voter-days: 7
-    # vote only: in a two-player coop there is nobody to vote with, so one may remove the other after this
-    # many days offline. An owner can only be voted out after the same time; the longest-serving co-owner
-    # (else member) then becomes the owner. 0 = never.
+    # How many days someone has to be offline before the coop can go on without them. 0 = never.
+    #   owner  A co-owner can become the owner with /is takeover once the owner has been away this long. The
+    #          old owner stays on as a co-owner and keeps their things.
+    #   vote   In a two-player coop there is nobody to vote with, so one may remove the other after this
+    #          time. An owner can only be voted out after the same time; the longest-serving co-owner
+    #          (else member) then becomes the owner.
     inactive-days: 35
 
   # Shared coop bank, part of the built-in bank: levels, max balance and interest come from bank.yml,

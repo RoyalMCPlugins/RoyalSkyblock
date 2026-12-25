@@ -4,9 +4,12 @@ import com.mystipixel.royalskyblock.bank.BankAccount;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.island.IslandRole;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
+import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
+import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.junit.jupiter.api.AfterEach;
@@ -634,6 +637,61 @@ class SqlStorageSharedTest {
     }
 
     @Test
+    void notesAreStoredWithTheInventoryAndSharedBetweenServers() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID profile = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        byte[] items = {1, 2};
+        assertTrue(a.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f,
+                java.util.Map.of("test:one", "x y", "test:two", "2"))));
+        assertEquals(java.util.Map.of("test:one", "x y", "test:two", "2"), b.getProfileData(profile, player).notes());
+
+        assertTrue(b.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f, null)));
+        assertEquals(2, a.getProfileData(profile, player).notes().size(), "null leaves them as they are");
+
+        assertTrue(b.saveProfileData(profile, player, new ProfileData(items, items, 3, 0f, 20, 20, 5f)));
+        assertEquals(java.util.Map.of(), a.getProfileData(profile, player).notes());
+    }
+
+    @Test
+    void rowsFromBeforeNotesKeepTheirInventory() throws Exception {
+        UUID profile = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        open("a").saveProfileData(profile, player, new ProfileData(new byte[]{7}, null, 3, 0f, 20, 20, 5f));
+        try (Connection c = raw(); Statement st = c.createStatement()) {
+            st.executeUpdate("ALTER TABLE profile_data DROP COLUMN notes");
+            st.executeUpdate("UPDATE rsb_schema_version SET version = 5 WHERE id = 1");
+        }
+        ProfileData row = open("b").getProfileData(profile, player);
+        assertEquals(7, row.inventory()[0]);
+        assertEquals(java.util.Map.of(), row.notes());
+        assertEquals(SqlStorage.SCHEMA_VERSION, schemaVersion());
+    }
+
+    @Test
+    void coopHistoryIsSharedNewestFirstAndGoesWithTheProfile() throws Exception {
+        open("a");
+        try (Connection c = raw(); Statement st = c.createStatement()) {
+            st.executeUpdate("DROP TABLE coop_history");
+            st.executeUpdate("UPDATE rsb_schema_version SET version = 6 WHERE id = 1");
+        }
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        assertEquals(SqlStorage.SCHEMA_VERSION, schemaVersion());
+        UUID coop = UUID.randomUUID();
+        CoopEvent joined = new CoopEvent(CoopEvent.Type.JOIN, UUID.randomUUID(), "Alex", UUID.randomUUID(), "Steve", 900);
+        CoopEvent left = new CoopEvent(CoopEvent.Type.LEAVE, joined.player(), "Alex", null, null, 100);
+        a.addCoopEvent(coop, joined);
+        b.addCoopEvent(coop, left);
+        a.addCoopEvent(UUID.randomUUID(), joined);
+        assertEquals(List.of(left, joined), a.getCoopHistory(coop, 10), "in the order it happened, whatever the clocks say");
+        assertEquals(List.of(left), a.getCoopHistory(coop, 1));
+        assertTrue(a.deleteProfile(coop));
+        assertTrue(b.getCoopHistory(coop, 10).isEmpty());
+    }
+
+    @Test
     void kickVotesCountOncePerVoterAndLapse() {
         SqlStorage a = open("a");
         SqlStorage b = open("b");
@@ -669,5 +727,202 @@ class SqlStorageSharedTest {
         assertFalse(b.playingElsewhere(player, coop), "that is this server");
         b.handoff().markSaved(player);
         assertFalse(a.playingElsewhere(player, coop), "they quit");
+    }
+
+    // --- servers behind a proxy (PlayerSessions) ---
+
+    private static final java.time.Duration MINUTE = java.time.Duration.ofMinutes(1);
+
+    private static ProfileData level(int level) {
+        return new ProfileData(null, null, level, 0f, 20, 20, 5f);
+    }
+
+    private void age(UUID player, long millis) throws SQLException {
+        try (Connection c = raw(); Statement st = c.createStatement()) {
+            st.executeUpdate("UPDATE rsb_player_session SET updated_at = updated_at - " + millis
+                    + " WHERE uuid = '" + player + "'");
+        }
+    }
+
+    @Test
+    void aPlayerIsHandedOverWithTheirLastSave() throws SQLException {
+        SqlStorage first = open("a");
+        PlayerSessions a = first.sessions();
+        PlayerSessions b = open("b").sessions();
+        UUID player = UUID.randomUUID();
+        UUID profile = UUID.randomUUID();
+        long held = a.claim(player).epoch();
+        assertEquals(new PlayerSessions.Claim(false, false, 0, "a"), b.claim(player));
+        assertEquals(PlayerSessions.Grant.WITHDRAWN, a.grant(player, held, profile, level(3), "b"), "nobody asked");
+
+        b.request(player, MINUTE);
+        assertEquals(List.of(new PlayerSessions.Request(player, "b")), a.requests());
+        assertEquals(List.of(), b.requests());
+        assertEquals(PlayerSessions.Grant.DONE, a.grant(player, held, profile, level(4), "b"));
+        assertEquals(4, first.getProfileData(profile, player).expLevel());
+
+        PlayerSessions.Claim taken = b.claim(player);
+        assertTrue(taken.granted());
+        assertFalse(a.save(player, held, profile, level(9)), "a late save of the server they left");
+        assertFalse(a.setActiveProfile(player, held, profile));
+        assertFalse(a.end(player, held, profile, level(9)));
+        assertEquals(java.util.Set.of(player), a.heartbeat(java.util.Map.of(player, held)));
+        assertEquals(java.util.Set.of(), b.heartbeat(java.util.Map.of(player, taken.epoch())));
+        assertEquals(4, first.getProfileData(profile, player).expLevel());
+        assertTrue(b.save(player, taken.epoch(), profile, level(5)));
+    }
+
+    @Test
+    void aSaveFromBeforeThePlayerWentAwayAndCameBackIsRefused() throws SQLException {
+        PlayerSessions a = open("a").sessions();
+        PlayerSessions b = open("b").sessions();
+        UUID player = UUID.randomUUID();
+        UUID profile = UUID.randomUUID();
+        long old = a.claim(player).epoch();
+        assertEquals(old, a.claim(player).epoch(), "a relog on the same server goes on with the session");
+        assertTrue(a.end(player, old, profile, level(1)));
+        assertFalse(a.end(player, old, profile, level(1)), "repeated after a lost answer");
+        long there = b.claim(player).epoch();
+        assertTrue(b.end(player, there, null, null));
+        long now = a.claim(player).epoch();
+        assertFalse(a.save(player, old, profile, level(2)));
+        assertTrue(a.save(player, now, profile, level(3)));
+        assertFalse(a.holds(player, old));
+        assertTrue(a.holds(player, now));
+    }
+
+    @Test
+    void aServerThatStoppedLosesItsPlayersAndMayNotSaveThemAfterwards() throws SQLException {
+        PlayerSessions a = open("a").sessions();
+        PlayerSessions b = open("b").sessions();
+        UUID player = UUID.randomUUID();
+        long held = a.claim(player).epoch();
+        age(player, SqlStorage.HANDOFF_STALE.toMillis() - 5_000);
+        assertFalse(b.claim(player).granted());
+        age(player, 10_000);
+        assertEquals(null, a.holder(player));
+        assertTrue(b.claim(player).granted());
+        assertFalse(a.save(player, held, UUID.randomUUID(), level(1)));
+    }
+
+    @Test
+    void aRequestCanBeRefusedOrTakenBack() throws SQLException {
+        PlayerSessions a = open("a").sessions();
+        PlayerSessions b = open("b").sessions();
+        PlayerSessions c = open("c").sessions();
+        UUID player = UUID.randomUUID();
+        long held = a.claim(player).epoch();
+        b.request(player, MINUTE);
+        c.request(player, MINUTE);
+        a.refuse(new PlayerSessions.Request(player, "b"), "busy");
+        assertEquals("busy", b.refusal(player));
+        assertEquals(null, c.refusal(player));
+        assertEquals(PlayerSessions.Grant.WITHDRAWN, a.grant(player, held, UUID.randomUUID(), level(1), "b"));
+        c.withdraw(player);
+        assertEquals(PlayerSessions.Grant.WITHDRAWN, a.grant(player, held, UUID.randomUUID(), level(1), "c"));
+        b.request(player, java.time.Duration.ofMillis(-1));
+        assertEquals(PlayerSessions.Grant.WITHDRAWN, a.grant(player, held, UUID.randomUUID(), level(1), "b"), "run out");
+        assertTrue(a.holds(player, held));
+    }
+
+    @Test
+    void onlyOneServerGetsAFreePlayer() throws Exception {
+        List<PlayerSessions> servers = List.of(open("a").sessions(), open("b").sessions(), open("c").sessions());
+        for (int round = 0; round < 15; round++) {
+            UUID player = UUID.randomUUID();
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.CompletableFuture<PlayerSessions.Claim>> claims = new ArrayList<>();
+            for (PlayerSessions server : servers) {
+                claims.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try {
+                        go.await();
+                        return server.claim(player);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                }));
+            }
+            go.countDown();
+            int granted = 0;
+            for (var claim : claims) {
+                granted += claim.get().granted() ? 1 : 0;
+            }
+            assertEquals(1, granted);
+        }
+    }
+
+    // the server that gives and the one that gives up waiting at the same moment must agree on who has the player
+    @Test
+    void takingARequestBackWhileItIsGrantedLeavesThePlayerWithOneServer() throws Exception {
+        PlayerSessions a = open("a").sessions();
+        PlayerSessions b = open("b").sessions();
+        for (int round = 0; round < 25; round++) {
+            UUID player = UUID.randomUUID();
+            long held = a.claim(player).epoch();
+            b.request(player, MINUTE);
+            var given = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    return a.grant(player, held, UUID.randomUUID(), level(1), "b");
+                } catch (SQLException e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            b.withdraw(player);
+            boolean got = b.claim(player).granted();
+            boolean done = given.get() == PlayerSessions.Grant.DONE;
+            assertEquals(done, got);
+            assertEquals(!done, a.holds(player, held));
+        }
+    }
+
+    @Test
+    void anArrivalCountsOnceAndOnlyOnItsServer() throws SQLException {
+        PlayerSessions a = open("a").sessions();
+        PlayerSessions b = open("b").sessions();
+        UUID player = UUID.randomUUID();
+        PlayerSessions.Arrival visit = new PlayerSessions.Arrival(false, UUID.randomUUID(), "Host");
+        a.sendTo(player, "b", visit, MINUTE);
+        assertEquals(visit, b.arrival(player));
+        assertEquals(null, b.arrival(player));
+        a.sendTo(player, "b", new PlayerSessions.Arrival(true, null, ""), MINUTE);
+        assertEquals(null, a.arrival(player), "they ended up somewhere else");
+        assertEquals(null, b.arrival(player));
+        a.sendTo(player, "b", visit, java.time.Duration.ofMillis(-1));
+        assertEquals(null, b.arrival(player));
+    }
+
+    @Test
+    void anInviteIsKnownOnEveryServerAndTakenOnce() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        CoopInvite first = new CoopInvite(player, UUID.randomUUID(), UUID.randomUUID(), "One", 0, false);
+        CoopInvite second = new CoopInvite(player, UUID.randomUUID(), UUID.randomUUID(), "Two", 0, false);
+        a.putInvite(first, MINUTE);
+        a.putInvite(second, MINUTE);
+        assertEquals(1, b.openInvites().size());
+        CoopInvite taken = b.takeInvite(player);
+        assertEquals(second, new CoopInvite(taken.player(), taken.profileId(), taken.inviter(), taken.inviterName(), 0,
+                taken.expired()));
+        assertEquals(null, a.takeInvite(player));
+        a.putInvite(first, java.time.Duration.ofMillis(-1));
+        assertEquals(List.of(), b.openInvites());
+        assertTrue(b.takeInvite(player).expired());
+    }
+
+    @Test
+    void aSecondServerWithTheSameIdDoesNotGetThePlayer() throws SQLException {
+        PlayerSessions first = open("a").sessions();
+        PlayerSessions second = open("a").sessions();
+        UUID player = UUID.randomUUID();
+        long held = first.claim(player).epoch();
+        assertEquals(java.util.Map.of(player, held), first.held());
+        assertEquals(java.util.Map.of(), second.held());
+        assertFalse(second.claim(player).granted());
+        // the same server after a crash: nobody refreshes the row any more
+        age(player, SqlStorage.HANDOFF_STALE.toMillis() / 2 + 1_000);
+        PlayerSessions.Claim again = second.claim(player);
+        assertTrue(again.granted() && again.fresh());
+        assertFalse(first.save(player, held, UUID.randomUUID(), level(1)));
     }
 }

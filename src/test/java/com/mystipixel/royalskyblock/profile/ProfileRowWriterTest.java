@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -396,5 +397,32 @@ class ProfileRowWriterTest {
         var answer = writer.saveLaterTracked(PROFILE, PLAYER, row(1));
         writer.abandonQueued();
         assertEquals(false, answer.getNow(null));
+    }
+
+    @Test
+    @DisplayName("a failed row can outlast the quit, is written on the next try, and is dropped on demand")
+    void failedRowIsTriedAgain() {
+        Recorder storage = new Recorder();
+        HeldExecutor background = new HeldExecutor();
+        ProfileRowWriter writer = new ProfileRowWriter(storage.storage(), background);
+        storage.succeed = false;
+        writer.saveLater(PROFILE, PLAYER, row(1));
+        writer.forgetQueued(PLAYER, true);
+        background.runAll();
+        assertEquals(1, writer.trackedRows());
+        assertFalse(writer.writeFailed(PLAYER));
+
+        storage.succeed = true;
+        assertTrue(writer.writeFailed(PLAYER));
+        assertNull(writer.pending(PROFILE, PLAYER));
+        int writes = storage.saved().size();
+        assertTrue(writer.writeFailed(PLAYER));
+        assertEquals(writes, storage.saved().size(), "written once is enough");
+
+        storage.succeed = false;
+        writer.saveLater(PROFILE, PLAYER, row(2));
+        background.runAll();
+        writer.dropFailed(PLAYER);
+        assertEquals(0, writer.trackedRows());
     }
 }

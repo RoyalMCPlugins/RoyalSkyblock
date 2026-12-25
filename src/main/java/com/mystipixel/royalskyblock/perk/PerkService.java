@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.perk;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.config.PluginEffects;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
@@ -140,6 +141,9 @@ public final class PerkService {
 
     // p is the file itself for a folder perk, or a section of the legacy file
     private void loadPerk(String key, ConfigurationSection p) {
+        if (PluginEffects.uselessWithout(p, PluginEffects::installed) != null) {
+            return;     // nothing left of it: don't promise it in the menu. RoyalHolders logs which plugin it needs
+        }
         {
             {
                 Material icon = Material.matchMaterial(p.getString("icon", "nether_star").toUpperCase(Locale.ROOT));
@@ -210,9 +214,15 @@ public final class PerkService {
         Profile profile = plugin.profiles().getProfile(island.profileId());
         String owner = profile == null ? "" : ownerName(profile);
         for (Perk perk : perks) {
-            if (perk.requiredLevel() > island.perkLevel()) {
+            if (perk.unlockCommands().isEmpty() || perk.requiredLevel() > island.perkLevel()) {
                 continue;
             }
+            runUnlockCommands(profile, owner, perk);
+        }
+    }
+
+    private void runUnlockCommands(Profile profile, String owner, Perk perk) {
+        Runnable commands = () -> {
             for (String command : perk.unlockCommands()) {
                 String parsed = command.replace("%owner%", owner)
                         .replace("%level%", String.valueOf(perk.requiredLevel()));
@@ -222,6 +232,11 @@ public final class PerkService {
                     plugin.getLogger().warning("Perk unlock command failed ('" + parsed + "'): " + t.getMessage());
                 }
             }
+        };
+        if (profile == null) {
+            commands.run();
+        } else {
+            plugin.currency().reward(profile.owner(), owner, "perk-reward", perk.id(), commands);
         }
     }
 
@@ -237,15 +252,7 @@ public final class PerkService {
             if (perk.unlockCommands().isEmpty() || perk.requiredLevel() <= from || perk.requiredLevel() > level) {
                 continue;
             }
-            for (String command : perk.unlockCommands()) {
-                String parsed = command.replace("%owner%", owner)
-                        .replace("%level%", String.valueOf(perk.requiredLevel()));
-                try {
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), parsed);
-                } catch (Throwable t) {
-                    plugin.getLogger().warning("Perk unlock command failed ('" + parsed + "'): " + t.getMessage());
-                }
-            }
+            runUnlockCommands(profile, owner, perk);
         }
         island.setPerkLevel(level);
         plugin.islands().writeIsland(island, () -> plugin.storage().updateIslandPerkLevel(island.id(), level));

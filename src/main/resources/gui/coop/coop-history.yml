@@ -1,0 +1,105 @@
+#  RoyalSkyblock  ·  Coop History
+#  The 0 slots fill at runtime with who joined, left, was removed or changed rank on
+#  this coop (newest first). Opened from the Coop Members menu.
+#
+#  rows: 1-6. mask: 1 = filler pane, 0 = dynamic slot. Slots are placed by row/column.
+#  click ids: open_menu, close, player_command, console_command, message, play_sound
+#  sound: on a slot is its click sound (name / volume / pitch, or enabled: false).
+#  A slot without one is silent; leave buttons that open another menu silent so
+#  the destination's open sound doesn't double up.
+
+title: "&8Skyblock &7» &fCoop History"
+rows: 6
+
+# Menu sounds (enabled: false silences one). Click sounds live on each slot.
+#   open     - when the menu is opened
+#   content  - when a generated button that closes the menu is clicked
+sounds:
+  open:
+    enabled: true
+    name: UI_BUTTON_CLICK
+    volume: 0.7
+    pitch: 1.2
+
+pages:
+  - page: 1
+    mask:
+      items:
+        - black_stained_glass_pane
+      pattern:
+        - "111111111"
+        - "100000001"
+        - "100000001"
+        - "100000001"
+        - "100000001"
+        - "111111111"
+
+slots:
+  - item: arrow name:"&7« Back"
+    lore:
+      - "&7Return to the roster."
+    row: 6
+    column: 4
+    left-click:
+      - id: open_menu
+        args:
+          menu: coop
+
+  - item: barrier name:"&cClose"
+    lore:
+      - "&7Close this menu."
+    row: 6
+    column: 6
+    left-click:
+      - id: close
+    sound:
+      name: UI_BUTTON_CLICK
+      volume: 0.6
+      pitch: 1.2
+
+# In the first 0 slot when nothing has happened yet.
+empty:
+  item: paper name:"&7Nothing yet"
+  lore:
+    - "&7Joins, leaves, kicks and rank"
+    - "&7changes will show here."
+
+# In the first 0 slot when the history can't be read right now.
+unavailable:
+  item: barrier name:"&cHistory unavailable"
+  lore:
+    - "&7Try again in a moment."
+
+# An entry. %player% %actor% %date% %time% (how long ago). The name comes from types: below.
+entry:
+  # how %date% is written, in the server's time zone
+  date-format: "yyyy-MM-dd HH:mm"
+  lore:
+    - "&7%date%"
+    - "&8%time% ago"
+  # kicks, rank changes and transfers somebody made
+  lore-by:
+    - "&7By: &f%actor%"
+    - "&7%date%"
+    - "&8%time% ago"
+  lore-invited:
+    - "&7Invited by: &f%actor%"
+    - "&7%date%"
+    - "&8%time% ago"
+  lore-takeover:
+    - "&7Owner before: &f%actor%"
+    - "&7%date%"
+    - "&8%time% ago"
+
+# The item and name for each kind of entry.
+types:
+  join: lime_dye name:"&a%player% joined"
+  leave: oak_door name:"&e%player% left"
+  kick: barrier name:"&c%player% was removed"
+  vote-kick: barrier name:"&c%player% was voted out"
+  inactive: clock name:"&c%player% was removed for being away"
+  promote: iron_helmet name:"&b%player% became co-owner"
+  demote: gray_dye name:"&7%player% is a regular member again"
+  transfer: golden_helmet name:"&6%player% became the owner"
+  staff-transfer: golden_helmet name:"&6%player% was made the owner by staff"
+  takeover: golden_helmet name:"&6%player% took over as owner"

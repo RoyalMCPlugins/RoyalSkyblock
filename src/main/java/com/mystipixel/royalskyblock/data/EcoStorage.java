@@ -6,10 +6,12 @@ import com.mystipixel.royalskyblock.bank.BankTxn;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.Gamemode;
+import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.ProfileNotes;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.willfp.eco.core.config.Configs;
 import com.willfp.eco.core.config.interfaces.Config;
@@ -57,6 +59,7 @@ public final class EcoStorage implements Storage {
 
     // ledger entries kept per account; older ones are dropped
     private static final int MAX_TXNS = 100;
+    private static final int MAX_COOP_EVENTS = 100;
 
     private final RoyalSkyblockPlugin plugin;
 
@@ -78,6 +81,7 @@ public final class EcoStorage implements Storage {
     private final PersistentDataKey<String> paidLevelKey;       // on rsb-player:<player>
     private final PersistentDataKey<List<String>> forfeitKey;   // on the server profile, as is the next
     private final PersistentDataKey<List<String>> kickVoteKey;
+    private final PersistentDataKey<List<String>> coopHistoryKey;   // on the profile's UUID, newest first
 
     // full scans, on the server profile (nil UUID) so every node shares one list
     private final PersistentDataKey<List<String>> islandIndexKey;
@@ -107,6 +111,7 @@ public final class EcoStorage implements Storage {
         this.paidLevelKey = string("paid_island_level");
         this.forfeitKey = stringList("coop_forfeits");
         this.kickVoteKey = stringList("coop_kick_votes");
+        this.coopHistoryKey = stringList("coop_history");
 
         this.islandIndexKey = stringList("island_index");
         this.pendingIndexKey = stringList("pending_index");
@@ -530,6 +535,7 @@ public final class EcoStorage implements Storage {
             removeFromIndex(ownedKey, derived("rsb-player", profile.owner().toString()), id.toString());
         }
         changeIndex(kickVoteKey, rows -> rows.removeIf(row -> row.startsWith(id + ";")));
+        write(id, coopHistoryKey, List.of());
         write(id, profileKey, Configs.empty());
         write(id, islandOfKey, "");
         return true;
@@ -575,7 +581,13 @@ public final class EcoStorage implements Storage {
         }
         return new ProfileData(decode(row.getStringOrNull("inventory")), decode(row.getStringOrNull("ender-chest")),
                 row.getInt("exp-level"), (float) row.getDouble("exp-progress"), row.getDouble("health"),
-                row.getInt("food"), (float) row.getDouble("saturation"));
+                row.getInt("food"), (float) row.getDouble("saturation"),
+                ProfileNotes.decode(noteText(row)));
+    }
+
+    private static @Nullable String noteText(Config row) {
+        byte[] notes = decode(row.getStringOrNull("notes"));
+        return notes == null ? null : new String(notes, StandardCharsets.UTF_8);
     }
 
     @Override
@@ -590,6 +602,14 @@ public final class EcoStorage implements Storage {
         row.set("health", data.health());
         row.set("food", data.food());
         row.set("saturation", (double) data.saturation());
+        // base64 as well: the text has tabs and line ends in it
+        String notes = ProfileNotes.encode(data.notes());
+        if (notes == null) {
+            Config stored = read(profileDataUuid(profileId, playerUuid), profileDataKey);
+            row.set("notes", present(stored) ? stored.getStringOrNull("notes") : null);
+        } else {
+            row.set("notes", encode(notes.getBytes(StandardCharsets.UTF_8)));
+        }
         write(profileDataUuid(profileId, playerUuid), profileDataKey, row);
         return true;
     }
@@ -745,6 +765,40 @@ public final class EcoStorage implements Storage {
     public void clearKickVotes(UUID profileId, UUID member) {
         changeIndex(kickVoteKey, rows -> rows.removeIf(row -> row.startsWith(profileId + ";")
                 && row.contains(";" + member + ";")));
+    }
+
+    @Override
+    public void addCoopEvent(UUID profileId, CoopEvent event) {
+        synchronized (indexLock) {
+            List<String> rows = new ArrayList<>(orEmpty(read(profileId, coopHistoryKey)));
+            rows.addFirst(writeCoopEvent(event));
+            write(profileId, coopHistoryKey, new ArrayList<>(rows.subList(0, Math.min(rows.size(), MAX_COOP_EVENTS))));
+        }
+    }
+
+    @Override
+    public List<CoopEvent> getCoopHistory(UUID profileId, int limit) {
+        return orEmpty(read(profileId, coopHistoryKey)).stream().map(EcoStorage::readCoopEvent)
+                .filter(java.util.Objects::nonNull).limit(limit).toList();
+    }
+
+    // type;player;playerName;actor;actorName;at
+    static String writeCoopEvent(CoopEvent e) {
+        return String.join(";", e.type().name(), e.player().toString(), e.playerName(),
+                e.actor() == null ? "" : e.actor().toString(), e.actorName() == null ? "" : e.actorName(),
+                Long.toString(e.at()));
+    }
+
+    static @Nullable CoopEvent readCoopEvent(String row) {
+        String[] parts = row.split(";", -1);
+        try {
+            CoopEvent.Type type = CoopEvent.Type.byName(parts[0]);
+            return type == null || parts.length != 6 ? null : new CoopEvent(type, UUID.fromString(parts[1]), parts[2],
+                    parts[3].isEmpty() ? null : UUID.fromString(parts[3]), parts[4].isEmpty() ? null : parts[4],
+                    Long.parseLong(parts[5]));
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
     }
 
     // whether the change altered the list

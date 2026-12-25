@@ -34,27 +34,28 @@ final class CoopItemPayout {
     }
 
     /**
-     * @param saveCurrent   saves the profile the player is on (with whatever their pockets hold now)
+     * @param saveCurrent   saves the profile the player is on (with whatever their pockets hold now); false if that
+     *                      failed, which hands nothing over
      * @param storeLeftover writes what didn't fit as the coop row; false if it couldn't be serialized or saved
      * @param deleteRow     deletes the coop row once everything was handed over
      */
-    static <T> Result deliver(List<T> items, Pockets<T> pockets, Runnable saveCurrent,
+    static <T> Result deliver(List<T> items, Pockets<T> pockets, java.util.function.BooleanSupplier saveCurrent,
                               Predicate<List<T>> storeLeftover, Runnable deleteRow) {
         Object before = pockets.snapshot();
         List<T> left = pockets.add(items);
         // save the current profile before touching the coop row, so a crash can at worst duplicate the items,
         // never lose them
-        saveCurrent.run();
-        if (left.isEmpty()) {
+        boolean saved = saveCurrent.getAsBoolean();
+        if (saved && left.isEmpty()) {
             deleteRow.run();
             return Result.ALL_GIVEN;
         }
-        if (storeLeftover.test(left)) {
+        if (saved && storeLeftover.test(left)) {
             return Result.PARTIAL;
         }
         // the original full row is kept and stays owed: take back what was handed over, and save that
         pockets.restore(before);
-        saveCurrent.run();
+        saveCurrent.getAsBoolean();
         return Result.ROLLED_BACK;
     }
 }
