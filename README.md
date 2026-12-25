@@ -201,6 +201,10 @@ Coins spent on island upgrades are reported too (`skyblock` source): `upgrade` f
 skipping its wait, and `upgrade-refund` or `upgrade-skip-refund` when the plugin gives the cost back. Only
 the server's Vault money counts; upgrades paid in gems or another command currency are not reported.
 
+Coins paid by rewards are incoming with no counterparty: `level-reward` for island levels, `upgrade-reward` and
+`perk-reward` for the unlock commands of a tier or perk. The amount is what the player's Vault balance gained while
+the reward ran, so a command that pays later is not seen.
+
 A failed report never fails the bank action or the purchase.
 
 ## Graceful degradation

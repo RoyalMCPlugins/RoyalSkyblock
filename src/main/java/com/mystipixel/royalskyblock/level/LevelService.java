@@ -209,21 +209,22 @@ public final class LevelService {
                 for (var member : profile.members()) {
                     Player online = Bukkit.getPlayer(member.uuid());
                     if (online != null && playing(profile, member.uuid())) {
-                        com.mystipixel.royalskyblock.libreforge.LevelRewardChains.run(online, island, lvl);
+                        int reached = lvl;
+                        plugin.currency().reward(online.getUniqueId(), online.getName(), "level-reward", "level " + lvl,
+                                () -> com.mystipixel.royalskyblock.libreforge.LevelRewardChains.run(online, island, reached));
                     }
                 }
             }
             List<String> commands = config.rewardsFor(lvl);
-            if (commands == null) {
+            if (commands == null || commands.isEmpty()) {
                 continue;
             }
-            for (String command : commands) {
-                String parsed = command.replace("%owner%", owner).replace("%level%", String.valueOf(lvl));
-                try {
-                    Bukkit.dispatchCommand(Bukkit.getConsoleSender(), parsed);
-                } catch (Throwable t) {
-                    plugin.getLogger().warning("Level reward command failed ('" + parsed + "'): " + t.getMessage());
-                }
+            String level = String.valueOf(lvl);
+            Runnable reward = () -> runRewards(commands, owner, level);
+            if (profile == null) {
+                reward.run();
+            } else {
+                plugin.currency().reward(profile.owner(), owner, "level-reward", "level " + level, reward);
             }
         }
         island.setRewardLevel(to);
@@ -235,6 +236,17 @@ public final class LevelService {
             plugin.writeAsync(() -> plugin.storage().raisePaidLevel(profile.owner(), to));
         }
         notifyMembers(profile, island, to);
+    }
+
+    private void runRewards(List<String> commands, String owner, String level) {
+        for (String command : commands) {
+            String parsed = command.replace("%owner%", owner).replace("%level%", level);
+            try {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), parsed);
+            } catch (Throwable t) {
+                plugin.getLogger().warning("Level reward command failed ('" + parsed + "'): " + t.getMessage());
+            }
+        }
     }
 
     // the profiles' own markers count too: they were paid before the server switched to rewards-per: player

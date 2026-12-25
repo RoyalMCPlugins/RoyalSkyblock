@@ -641,7 +641,12 @@ public final class UpgradeManager {
                     + "unlock-commands were skipped: the island's owner could not be resolved.");
             return;
         }
-        for (String command : reached.unlockCommands()) {
+        plugin.currency().reward(profile.owner(), owner, "upgrade-reward", def.key() + " tier " + tier,
+                () -> runUnlockCommands(island, def, tier, owner, reached.unlockCommands()));
+    }
+
+    private void runUnlockCommands(Island island, UpgradeDef def, int tier, String owner, List<String> commands) {
+        for (String command : commands) {
             String parsed = command.replace("%owner%", owner)
                     .replace("%tier%", String.valueOf(tier))
                     .replace("%value%", String.valueOf((int) def.valueAt(tier)))

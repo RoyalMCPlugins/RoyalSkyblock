@@ -3,14 +3,17 @@ package com.mystipixel.royalskyblock.currency;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.Nullable;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 
@@ -143,18 +146,43 @@ public final class CurrencyService {
         }
     }
 
+    /**
+     * Runs a reward and reports the coins it paid {@code player}. Rewards are console commands or effect chains,
+     * so that is what their balance gained meanwhile; one that pays later is not seen. Paper holds a command back
+     * while another command runs, so don't call this from inside one. Main thread.
+     *
+     * @param action which kind of reward, e.g. {@code level-reward}
+     * @param item   which one, for staff
+     */
+    public void reward(UUID player, String name, String action, String item, Runnable reward) {
+        if (report == null) {
+            reward.run();
+            return;
+        }
+        OfflinePlayer account = Bukkit.getOfflinePlayer(player);
+        double before = balance(account);
+        reward.run();
+        double after = balance(account);
+        if (after > before) {                          // false when either is unknown
+            // decimal arithmetic: 100.3 - 100.1 is 0.2, not 0.20000000000000284
+            double gained = BigDecimal.valueOf(after).subtract(BigDecimal.valueOf(before)).doubleValue();
+            report.record(player, name, action, gained, after, true, item);
+        }
+    }
+
     // the ledger is about coins: free purchases and other currencies are left out
     private void report(Player player, Cost cost, String action, boolean incoming, String item) {
         if (report != null && !cost.isFree() && isVault(cost.currency())) {
-            report.record(player.getUniqueId(), player.getName(), action, cost.amount(), balanceAfter(player),
+            report.record(player.getUniqueId(), player.getName(), action, cost.amount(), balance(player),
                     incoming, item);
         }
     }
 
-    // NaN when unknown. The coins have moved by now, so an economy that fails here must not stop the purchase.
-    private double balanceAfter(Player player) {
+    // NaN when unknown. An economy that fails here must not stop the purchase or the reward.
+    private double balance(OfflinePlayer player) {
         try {
-            return vault.isReady() ? vault.balance(player) : Double.NaN;
+            double balance = vault.isReady() ? vault.balance(player) : Double.NaN;
+            return Double.isFinite(balance) ? balance : Double.NaN;
         } catch (RuntimeException | LinkageError unreadable) {
             return Double.NaN;
         }

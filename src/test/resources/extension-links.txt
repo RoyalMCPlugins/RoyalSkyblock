@@ -13,6 +13,7 @@ RoyalSkyblockPlugin profiles ()Lcom/mystipixel/royalskyblock/profile/ProfileMana
 RoyalSkyblockPlugin purseBalance (Lorg/bukkit/entity/Player;)D
 RoyalSkyblockPlugin storage ()Lcom/mystipixel/royalskyblock/data/Storage;
 RoyalSkyblockPlugin upgrades ()Lcom/mystipixel/royalskyblock/upgrade/UpgradeManager;
+RoyalSkyblockPlugin vault ()Lcom/mystipixel/royalskyblock/hooks/VaultHook;
 RoyalSkyblockPlugin worlds ()Lcom/mystipixel/royalskyblock/world/IslandWorldService;
 RoyalSkyblockPlugin$Companion get ()Lcom/mystipixel/royalskyblock/RoyalSkyblockPlugin;
 api/CoopForfeitClaimEvent getFormerMember ()Ljava/util/UUID;
@@ -53,6 +54,8 @@ currency/CurrencyService isVault (Ljava/lang/String;)Z
 currency/CurrencyService refund (Lorg/bukkit/entity/Player;Lcom/mystipixel/royalskyblock/currency/Cost;)V
 hooks/EcoProfileBridge shadowUuid (Ljava/util/UUID;Ljava/util/UUID;)Ljava/util/UUID;
 hooks/EcoProfileBridge transiently (Ljava/util/UUID;Ljava/lang/Runnable;)V
+hooks/VaultHook balance (Lorg/bukkit/OfflinePlayer;)D
+hooks/VaultHook isReady ()Z
 island/Island id ()Ljava/util/UUID;
 island/Island level ()D
 island/Island profileId ()Ljava/util/UUID;
@@ -69,6 +72,7 @@ libreforge/RoyalHolderKt compileRoyalHolder (Lcom/willfp/eco/core/EcoPlugin;Lorg
 libreforge/RoyalHolders refresh (Lorg/bukkit/entity/Player;)V
 libreforge/RoyalTrigger <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 libreforge/RoyalTrigger fire (Lorg/bukkit/entity/Player;Lorg/bukkit/Location;Ljava/lang/String;D)V
+listener/CommandGateListener refuse (Lcom/mystipixel/royalskyblock/RoyalSkyblockPlugin;Lorg/bukkit/entity/Player;Ljava/lang/String;)Z
 profile/Gamemode IRONMAN Lcom/mystipixel/royalskyblock/profile/Gamemode;
 profile/Gamemode key ()Ljava/lang/String;
 profile/Profile createdAt ()J

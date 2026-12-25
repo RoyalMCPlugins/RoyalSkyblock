@@ -5,8 +5,8 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * Where coins spent on this plugin's purchases are reported (EconGuard when installed). Called after the
- * economy took or returned them, so it must not throw. {@code incoming} is true for a refund, and
+ * Where coins spent on this plugin's purchases, or paid by its rewards, are reported (EconGuard when installed).
+ * Called after the economy moved them, so it must not throw. {@code incoming} is true for a refund or reward, and
  * {@code balanceAfter} is NaN when unknown.
  */
 @FunctionalInterface

@@ -102,4 +102,40 @@ class CurrencyReportTest {
         verify(vault).withdraw(player, 5000);
         verify(vault).deposit(player, 5000);
     }
+
+    private void reward(Runnable reward) {
+        UUID id = player.getUniqueId();
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(() -> Bukkit.getOfflinePlayer(id)).thenReturn(player);
+            currency.reward(id, "Alex", "level-reward", "level 5", reward);
+        }
+    }
+
+    @Test
+    void reportsWhatARewardPaid() {
+        when(vault.balance(player)).thenReturn(100.1, 100.3);
+        reward(() -> { });
+        assertEquals(List.of("Alex level-reward 0.2 100.3 true level 5"), reports);
+    }
+
+    @Test
+    void aRewardWithoutCoinsIsNotReported() {
+        reward(() -> { });
+        when(vault.balance(player)).thenReturn(100.0, 40.0);
+        reward(() -> { });
+        assertEquals(List.of(), reports);
+    }
+
+    @Test
+    void aRewardRunsWhateverTheEconomyDoes() {
+        int[] ran = {0};
+        when(vault.balance(player)).thenThrow(new IllegalStateException("economy database is down"));
+        reward(() -> ran[0]++);
+        when(vault.isReady()).thenReturn(false);
+        reward(() -> ran[0]++);
+        currency.setReport(null);
+        reward(() -> ran[0]++);
+        assertEquals(3, ran[0]);
+        assertEquals(List.of(), reports);
+    }
 }
