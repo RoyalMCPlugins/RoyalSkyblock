@@ -293,6 +293,12 @@ public interface Storage {
     BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work);
 
     /**
+     * As {@link #bankTransaction}, but a written outcome counts once per account and reference: asked again, work
+     * does not run and the outcome is a {@link BankOutcome#repeated} one with the amount of the first time.
+     */
+    BankOutcome bankTransactionOnce(String accountId, int startingLevel, String reference, BankMutation work);
+
+    /**
      * The most recent {@code limit} transactions for an account, newest first. Never the whole history,
      * so a non-relational store can keep a capped list per account.
      */

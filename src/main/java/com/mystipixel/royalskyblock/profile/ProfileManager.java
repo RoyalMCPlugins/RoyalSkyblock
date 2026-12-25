@@ -738,6 +738,16 @@ public final class ProfileManager {
         return true;
     }
 
+    /** Whether the profile is being deleted right now. Any thread. */
+    public boolean isDeleting(UUID profileId) {
+        return deleting.contains(profileId);
+    }
+
+    private boolean hasMoney(String account) {
+        plugin.bank().invalidate(account);
+        return plugin.bank().balance(account) > 0;
+    }
+
     private void takeOverEcoData(UUID uuid, boolean noProfile, boolean moving) {
         if (takeOver == null || !moving) {
             return;
@@ -1699,6 +1709,14 @@ public final class ProfileManager {
             if (refused != null) {
                 plugin.islands().releaseUnusedDeleteClaim(island.id());
                 throw new ReasonException(refused);
+            }
+            // paid in while the claim was waiting
+            if (target.members().stream().anyMatch(member -> hasMoney(BankService.personalId(targetId, member.uuid())))
+                    || hasMoney(BankService.coopId(targetId))) {
+                if (island != null) {
+                    plugin.islands().releaseUnusedDeleteClaim(island.id());
+                }
+                throw new ReasonException(new Reason("profile.delete-bank-changed"));
             }
             if (!closeRoster(target) || !recordPayouts(target, formerMembers)) {
                 if (island != null) {

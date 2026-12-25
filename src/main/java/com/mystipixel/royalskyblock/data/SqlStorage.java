@@ -53,7 +53,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 9;
+    static final int SCHEMA_VERSION = 10;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -178,6 +178,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 9) {
                 createTakeOverTable(c);
+            }
+            if (from < 10) {
+                createBankReferenceTable(c);
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -345,6 +348,17 @@ public final class SqlStorage implements Storage {
                     + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
         }
         createIndexIfMissing(c, "idx_coop_history_profile", "coop_history", "profile_id, id");
+    }
+
+    // see bankTransactionOnce
+    private void createBankReferenceTable(Connection c) throws SQLException {
+        String text = (mysql() ? "VARCHAR(255)" : "TEXT") + " NOT NULL";
+        String reference = (mysql() ? "VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin" : "TEXT") + " NOT NULL";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS bank_references (account_id " + text + ", reference "
+                    + reference + ", amount " + (mysql() ? "DOUBLE" : "REAL") + " NOT NULL, created_at "
+                    + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL, PRIMARY KEY (account_id, reference))");
+        }
     }
 
     // see TakeOver
@@ -1355,6 +1369,16 @@ public final class SqlStorage implements Storage {
 
     @Override
     public BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work) {
+        return bankTransaction(accountId, startingLevel, null, work);
+    }
+
+    @Override
+    public BankOutcome bankTransactionOnce(String accountId, int startingLevel, String reference, BankMutation work) {
+        return bankTransaction(accountId, startingLevel, reference, work);
+    }
+
+    private BankOutcome bankTransaction(String accountId, int startingLevel, @Nullable String reference,
+                                        BankMutation work) {
         // set once an attempt has written everything and only the commit is left: an error from then on may have
         // come after the commit landed, so the outcome is unknown rather than rolled back
         boolean[] committing = {false};
@@ -1377,9 +1401,30 @@ public final class SqlStorage implements Storage {
                         throw new SQLException("bank account " + accountId + " vanished after it was created");
                     }
                 }
+                if (reference != null) {
+                    try (PreparedStatement st = c.prepareStatement(
+                            "SELECT amount FROM bank_references WHERE account_id = ? AND reference = ?")) {
+                        bind(st, accountId, reference);
+                        try (ResultSet rs = st.executeQuery()) {
+                            if (rs.next()) {
+                                return BankOutcome.repeated(locked, rs.getDouble(1));
+                            }
+                        }
+                    }
+                }
                 BankOutcome outcome = work.apply(locked);
                 if (!outcome.written()) {
                     return outcome;
+                }
+                if (reference != null) {
+                    try (PreparedStatement st = c.prepareStatement("INSERT INTO bank_references "
+                            + "(account_id, reference, amount, created_at) VALUES (?,?,?,?)")) {
+                        st.setString(1, accountId);
+                        st.setString(2, reference);
+                        st.setDouble(3, outcome.amount());
+                        st.setLong(4, System.currentTimeMillis());
+                        st.executeUpdate();
+                    }
                 }
                 com.mystipixel.royalskyblock.bank.BankAccount updated = outcome.account();
                 try (PreparedStatement st = c.prepareStatement("UPDATE bank_accounts SET balance = ?, level = ?, "

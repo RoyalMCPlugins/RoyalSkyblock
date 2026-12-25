@@ -184,6 +184,7 @@ messages:
     delete-bank-coop: "the coop bank (%amount%)"
     delete-bank-personal: "%player%'s personal bank (%amount%)"
     delete-bank-separator: "&c, &f"
+    delete-bank-changed: "&cMoney was just paid into a bank on this profile. Empty it before deleting the profile."
     # Why a profile couldn't be created, shown as %error% in create-failed.
     errors:
       switching: "You are already switching profiles."
@@ -362,6 +363,7 @@ messages:
       forfeit-expired: "Not claimed in time"
       purse-refused: "%note% (purse refused)"
       admin-set: "Set by %player%"
+      paid-in: "From %source%"
       withdraw-reverted: "%player% withdrew (purse refused, put back)"
 
   perks:

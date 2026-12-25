@@ -133,6 +133,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     // wallet lookups for the bank "deposit all"
     private var vaultHook: VaultHook? = null
     private var ecoBridge: EcoProfileBridge? = null
+    private var foreignItems: ForeignItemListener? = null
     private var messageManager: MessageManager? = null
     private var guiManager: GuiManager? = null
     // resolves every placeholder; independent of PlaceholderAPI, both front ends share it
@@ -403,7 +404,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         server.pluginManager.registerEvents(VoidListener(this), this)
         server.pluginManager.registerEvents(CommandGateListener(this), this)
         server.pluginManager.registerEvents(FlowLimiterListener(this), this)
-        server.pluginManager.registerEvents(ForeignItemListener(this), this)
+        val foreign = ForeignItemListener(this)
+        this.foreignItems = foreign
+        server.pluginManager.registerEvents(foreign, this)
         server.pluginManager.registerEvents(guiManager!!, this)
         server.pluginManager.registerEvents(borderService!!, this)
 
@@ -703,6 +706,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             }
         }
         dbExecutor = null
+        bankService?.finishPending()   // what was still in the queue above when it gave up waiting
         playerSwitches?.close()
         // the writes above are done, but the tick that would hand out their outcome never comes
         profileManager?.finishAnswers()
@@ -984,6 +988,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun isWorldBackendReady(): Boolean = worldBackendReady
 
     fun eco(): EcoProfileBridge = ecoBridge!!
+
+    fun foreignItems(): ForeignItemListener? = foreignItems
 
     private fun ecoTakeOver(store: Storage): EcoTakeOver? {
         val values = EcoPlayerValues.of(server.pluginManager.getPlugin("eco"))

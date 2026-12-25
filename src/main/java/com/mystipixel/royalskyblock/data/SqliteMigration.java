@@ -23,7 +23,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -398,12 +400,29 @@ public final class SqliteMigration {
 
         for (BankAccount account : loaded) {
             List<BankTxn> ledger = hasLedger ? readLedger(c, account.id()) : List.of();
-            target.importBankAccount(account, ledger);
+            target.importBankAccount(account, readReferences(c, account.id()), ledger);
             txns += ledger.size();
             verifyBank(account, ledger);
             accounts++;
         }
         return new int[]{accounts, txns};
+    }
+
+    private Map<String, Double> readReferences(Connection c, String accountId) throws SQLException {
+        Map<String, Double> out = new LinkedHashMap<>();
+        if (columnsOf(c, "bank_references").isEmpty()) {
+            return out;
+        }
+        try (PreparedStatement st = c.prepareStatement(
+                "SELECT reference, amount FROM bank_references WHERE account_id = ?")) {
+            st.setString(1, accountId);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    out.put(rs.getString("reference"), rs.getDouble("amount"));
+                }
+            }
+        }
+        return out;
     }
 
     // newest first, the order the ledger is stored and read in
