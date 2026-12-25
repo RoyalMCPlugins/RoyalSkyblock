@@ -13,9 +13,13 @@ import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileManager;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.profile.SetAsideItems;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
@@ -30,14 +34,15 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * {@code /is admin info|tp|delete|transfer|bank <player>}: staff tools for a player's active profile, online or
+ * {@code /is admin info|tp|delete|transfer|bank|items <player>}: staff tools for a player's active profile, online or
  * not. Every change is written to the console with who made it. The caller has checked the permission.
  */
 final class IslandAdminTools {
 
-    static final List<String> ACTIONS = List.of("info", "tp", "delete", "transfer", "bank");
+    static final List<String> ACTIONS = List.of("info", "tp", "delete", "transfer", "bank", "items");
 
     private static final int LEDGER_LINES = 10;
+    private static final int ITEM_LINES = 40;
 
     private record Target(OfflinePlayer player, String name, Profile profile, @Nullable Island island,
                           double personal, double coop) {
@@ -64,6 +69,7 @@ final class IslandAdminTools {
                 case "delete" -> "admin.tools.usage-delete";
                 case "transfer" -> "admin.tools.usage-transfer";
                 case "bank" -> "admin.tools.usage-bank";
+                case "items" -> "admin.tools.usage-items";
                 default -> "admin.tools.usage-info";
             });
             return;
@@ -98,6 +104,7 @@ final class IslandAdminTools {
             case "delete" -> delete(sender, target, rest);
             case "transfer" -> transfer(sender, target, rest);
             case "bank" -> bank(sender, target, rest);
+            case "items" -> items(sender, target, rest);
             default -> throw new IllegalArgumentException(action);
         }
     }
@@ -249,6 +256,50 @@ final class IslandAdminTools {
                     say(sender, "admin.tools.bank-set", "player", target.name(),
                             "before", plugin.bank().money(change.before()), "after", plugin.bank().money(change.after()));
                 }));
+    }
+
+    // what they carried from a time without this plugin, see SetAsideItems
+    private void items(CommandSender sender, Target target, String[] rest) {
+        boolean give = rest.length == 1 && rest[0].equalsIgnoreCase("give");
+        if (rest.length > 0 && !give) {
+            say(sender, "admin.tools.usage-items");
+            return;
+        }
+        SetAsideItems aside = plugin.profiles().setAside();
+        try {
+            if (!give) {
+                List<ItemStack> items = aside.stored(target.player().getUniqueId());
+                say(sender, items.isEmpty() ? "admin.tools.items-none" : "admin.tools.items-header",
+                        "player", target.name(), "count", String.valueOf(items.size()));
+                for (ItemStack item : items.subList(0, Math.min(ITEM_LINES, items.size()))) {
+                    say(sender, "admin.tools.items-line", "amount", String.valueOf(item.getAmount()), "item",
+                            PlainTextComponentSerializer.plainText().serialize(item.effectiveName()));
+                }
+                if (items.size() > ITEM_LINES) {
+                    say(sender, "admin.tools.items-more", "count", String.valueOf(items.size() - ITEM_LINES));
+                }
+                return;
+            }
+            Player online = Bukkit.getPlayer(target.player().getUniqueId());   // they may have relogged since
+            if (online == null) {
+                say(sender, "admin.tools.items-offline", "player", target.name());
+                return;
+            }
+            SetAsideItems.Given given = aside.give(online);
+            if (given.problem() != null) {
+                say(sender, "admin.tools.failed", "error",
+                        plugin.messages().raw(given.problem().key(), given.problem().placeholders()));
+                return;
+            }
+            if (given.given() > 0) {
+                log(sender, "handed " + target.name() + " " + given.given() + " item stack(s) that were put aside");
+            }
+            say(sender, given.given() + given.left() == 0 ? "admin.tools.items-none" : "admin.tools.items-given",
+                    "player", target.name(), "count", String.valueOf(given.given()),
+                    "left", String.valueOf(given.left()));
+        } catch (StorageException e) {
+            say(sender, "admin.tools.unreadable", "error", e.getMessage());
+        }
     }
 
     private void ledger(CommandSender sender, Target target, boolean coop, String account) {

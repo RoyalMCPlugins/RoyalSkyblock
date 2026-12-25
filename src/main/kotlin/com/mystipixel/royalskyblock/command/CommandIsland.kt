@@ -206,13 +206,13 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin, integrations: Integ
         if (args.size <= 1) {
             return startingWith(listOf("status", "border", "mobspawn", "testworld", "loadtest",
                 "schematic", "upgrade", "chesttest", "split-content", "trash", "orphans", "npc-open",
-                "info", "tp", "delete", "transfer", "bank"), args.lastOrNull())
+                "info", "tp", "delete", "transfer", "bank", "items"), args.lastOrNull())
         }
         if (args.size != 2) {
             return emptyList()
         }
         return when (args[0].lowercase(Locale.ROOT)) {
-            "info", "tp", "delete", "transfer", "bank" -> startingWith(plugin.server.onlinePlayers.map { it.name }, args[1])
+            "info", "tp", "delete", "transfer", "bank", "items" -> startingWith(plugin.server.onlinePlayers.map { it.name }, args[1])
             "border" -> startingWith(listOf("blue", "red", "green", "off"), args[1])
             "schematic" -> startingWith(listOf("save"), args[1])
             "split-content" -> startingWith(listOf("confirm"), args[1])

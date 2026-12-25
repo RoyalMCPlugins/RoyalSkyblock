@@ -68,6 +68,11 @@ final class BankAuditReporter {
         report(player, name, "payout", amount, 0.0, false, null, null);
     }
 
+    // what a former coop member left behind, now claimed by someone else
+    void claimed(UUID player, String name, double amount, UUID former, @Nullable String formerName) {
+        report(player, name, "coop-claimed", amount, 0.0, true, former, formerName);
+    }
+
     // staff put the account at another balance; money that appears is incoming from no one
     void setByStaff(String accountId, UUID player, String name, double change, double balanceAfter) {
         if (isCoop(accountId)) {

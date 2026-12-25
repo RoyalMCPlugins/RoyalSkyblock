@@ -157,6 +157,7 @@ class LangDefaultsTest {
                 "&8» &e/is admin delete <player> &7- move a player's island into the trash",
                 "&8» &e/is admin transfer <player> <member> &7- make a member the owner of a player's coop",
                 "&8» &e/is admin bank <player> [coop] [set <amount>] &7- view or set a bank account",
+                "&8» &e/is admin items <player> [give] &7- what a player carried while RoyalSkyblock was not running",
                 "&8» &e/is admin trash <list|restore <archive> <player>> &7- deleted-island archives",
                 "&8» &e/is admin orphans [purge] &7- worlds no island row references",
                 "&8» &e/is admin worlds copy <file-to-mysql|mysql-to-file> &7- after changing world.slime-data-source",

@@ -115,6 +115,13 @@ class BankAuditReporterTest {
     }
 
     @Test
+    void whatAFormerMemberLeftIsIncomeFromThem() {
+        reporter.claimed(STEVE, "Steve", 75.0, ALEX, "Alex");
+
+        assertEquals(List.of(new Event(STEVE, "coop-claimed", 75.0, 0.0, true, ALEX, "Alex")), events);
+    }
+
+    @Test
     void aThrowingSinkIsContained() {
         reporter.setSink((uuid, username, action, amount, balanceAfter, incoming, counterparty, counterpartyName) -> {
             throw new IllegalStateException("ledger down");

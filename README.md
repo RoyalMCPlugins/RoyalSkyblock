@@ -195,6 +195,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is admin delete <player> [confirm]` | Move a player's island into the trash |
 | `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
 | `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |
+| `/is admin items <player> [give]` | See or hand over what a player carried while the server ran without RoyalSkyblock |
 | `/is admin testworld` | Diagnostic: ASP world round-trip |
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |
@@ -239,6 +240,8 @@ How each movement counts in EconGuard's detection:
 - A coop bank withdrawal is split by who paid the money in. Your own deposits coming back are not
   incoming. Money another member deposited is incoming, with that member as counterparty. Money with no
   known depositor (paid in before the last restart, or coop interest) is incoming with no counterparty.
+- What a former coop member left behind and another member claims (`coop.leaving.settlement: forfeit`) is incoming
+  as `coop-claimed`, with the former member as counterparty.
 - Interest on a personal account is incoming with no counterparty. Coop interest is not reported when
   it is claimed, because no member has it yet; it counts when someone withdraws it.
 
@@ -265,6 +268,34 @@ that database, since players would be at zero there afterwards.
 Because everything is kept per profile, **starting the server without RoyalSkyblock shows zero coins and levels** in
 the eco plugins. Nothing is lost: with RoyalSkyblock back, the profiles are as they were. What players earn in between
 stays stored under the player and does not reach a profile.
+
+## RoyalBank
+
+RoyalSkyblock has its own bank, with an account for every profile and one for every coop. Don't run RoyalBank beside it:
+it keeps one account per player for all profiles. The console warns when both are installed.
+
+## Removing RoyalSkyblock
+
+Nothing is deleted when you remove the jar, but most of what players have is kept per profile, and **can't be reached
+without RoyalSkyblock**:
+
+- islands and everything on them,
+- the inventory, ender chest and XP of every profile except the last one the player was on,
+- the money in the island bank,
+- coins, skills, pets and everything else in the eco plugins, on every profile. They show zero
+  (with `profiles.eco-resolver` off, the values of the profile they last played on).
+
+There is no command that pays this out. A player keeps only the items they carry on the profile they last played on.
+
+Put the jar back and everything is there again. A player's inventory is then replaced by the one from their profile.
+What they carried is put aside first, less what the profile holds anyway, and the console names the player.
+`/is admin items <player>` shows it, and `give` at the end hands it over into the profile they are on.
+
+Look before you give: an item that only changed in between, such as a worn sword, is in both. With several servers, a
+server's own copy of an inventory can be older than the profile, so items can show up that the player has used up since.
+
+It works for players who were online at least once since this was added, and needs the server's player statistics
+(`stats.disable-saving: false` in spigot.yml).
 
 ## Graceful degradation
 
