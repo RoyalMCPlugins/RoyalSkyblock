@@ -843,13 +843,7 @@ public final class ProfileManager {
         });
 
         if (profiles.isEmpty() && coop == null) {
-            Profile created = createDefaultProfile(player);
-            active = created.id();
-            storage.setActiveProfile(uuid, active);
-            activeProfile.put(uuid, active);
-            // seed the new profile with the player's current state rather than wiping it
-            state.notes().loaded(uuid, active, Map.of());
-            state.save(player, active);
+            startNewProfile(player, active);
             return;
         }
 
@@ -862,6 +856,21 @@ public final class ProfileManager {
         }
         activeProfile.put(uuid, active);
         state.load(player, active);
+    }
+
+    // A player who has no profile. Their very first one takes over what they carry, from before this plugin. After
+    // that, what they carry belongs to the profile they were last on, so a new one starts empty.
+    private void startNewProfile(Player player, @Nullable UUID lastActive) {
+        UUID uuid = player.getUniqueId();
+        UUID created = createDefaultProfile(player).id();
+        storage.setActiveProfile(uuid, created);
+        activeProfile.put(uuid, created);
+        if (lastActive != null) {
+            state.load(player, created, ProfileData.fresh());
+            return;
+        }
+        state.notes().loaded(uuid, created, Map.of());
+        state.save(player, created);
     }
 
     // Apply preloaded state on the main thread, mirroring the synchronous path; only rare corrections
@@ -877,11 +886,7 @@ public final class ProfileManager {
         }
 
         if (profiles.isEmpty() && ready.coop() == null) {
-            Profile created = createDefaultProfile(player);
-            storage.setActiveProfile(uuid, created.id());
-            activeProfile.put(uuid, created.id());
-            state.notes().loaded(uuid, created.id(), Map.of());
-            state.save(player, created.id());     // seed the new profile with what they're carrying
+            startNewProfile(player, ready.active());
             return;
         }
 
@@ -1078,7 +1083,10 @@ public final class ProfileManager {
 
     private Profile createDefaultProfile(Player player) {
         Profile profile = buildProfile(player, Gamemode.SOLO, null, List.of());
-        storage.insertProfile(profile);
+        if (!storage.insertProfile(profile)) {
+            // must not become the active one: nothing would lead back to what is saved in it
+            throw new com.mystipixel.royalskyblock.data.StorageException("Could not make a profile", null);
+        }
         cacheProfile(profile);
         reloadProfiles(player.getUniqueId());
         fireCreated(profile);
@@ -1164,7 +1172,9 @@ public final class ProfileManager {
                 return CompletableFuture.failedFuture(new ReasonException(refused));
             }
         }
-        storage.insertProfile(profile);
+        if (!storage.insertProfile(profile)) {
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.storage")));
+        }
         cacheProfile(profile);
         reloadProfiles(player.getUniqueId());
         fireCreated(profile);
@@ -2466,25 +2476,14 @@ public final class ProfileManager {
         }
         // any open menu was drawn for the profile they lost; a kick arrives from outside the GUI, so close it
         online.closeInventory();
-        List<Profile> owned;
+        UUID landing;
         try {
-            owned = storage.getProfilesByOwner(player);
+            landing = landingProfile(online);
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
             // they can't stay on a coop they are no longer in; their quit save goes into the coop row (kept for
             // the payout), and their next join lands them on one of their own profiles
             kickOffCoop(online, e);
             return;
-        }
-        // A player with no other profile gets a fresh one to land on, where their coop payout is delivered.
-        // Avoid Ironman (no outside help) unless they own nothing else and have no room for another profile.
-        UUID landing = owned.stream()
-                .filter(p -> p.gamemode() != Gamemode.IRONMAN)
-                .map(Profile::id)
-                .findFirst()
-                .orElse(null);
-        if (landing == null) {
-            int max = plugin.conf().getInt("profiles.max-profiles", 3);
-            landing = owned.size() < max ? createDefaultProfile(online).id() : owned.get(0).id();
         }
         switchProfile(online, landing, true, ProfilePreSwitchEvent.Cause.COOP_REMOVED).whenComplete((ok, error) -> {
             if (error == null) {
@@ -2513,6 +2512,19 @@ public final class ProfileManager {
                 });
             }
         });
+    }
+
+    // A player with no other profile gets a fresh one to land on, where their coop payout is delivered.
+    // Avoid Ironman (no outside help) unless they own nothing else and have no room for another profile.
+    private UUID landingProfile(Player player) {
+        List<Profile> owned = storage.getProfilesByOwner(player.getUniqueId());
+        for (Profile profile : owned) {
+            if (profile.gamemode() != Gamemode.IRONMAN) {
+                return profile.id();
+            }
+        }
+        int max = plugin.conf().getInt("profiles.max-profiles", 3);
+        return owned.size() < max ? createDefaultProfile(player).id() : owned.get(0).id();
     }
 
     private static final int BANK_BUSY_RETRIES = 10;
