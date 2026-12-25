@@ -1,7 +1,9 @@
 package com.mystipixel.royalskyblock.profile;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.data.ProfileRows;
 import com.mystipixel.royalskyblock.data.Storage;
+import com.mystipixel.royalskyblock.network.PlayerSwitches;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.io.BukkitObjectInputStream;
@@ -49,13 +51,46 @@ public final class PlayerStateService {
         return notes;
     }
 
+    // with several servers, a save counts only while this one has the player
+    private ProfileRows target(Player player) {
+        PlayerSwitches network = plugin.network();
+        return network == null ? storage::saveProfileData : network.rows(player.getUniqueId());
+    }
+
+    /**
+     * What the player carries, for a write outside this class that is their last here; saves still queued are
+     * skipped. Null when it may not be saved. Main thread.
+     *
+     * @param written how that write ends
+     */
+    @Nullable ProfileData lastState(Player player, UUID profileId, CompletableFuture<Boolean> written) {
+        ProfileData data = capture(player, profileId);
+        if (data != null) {
+            rows.handOff(profileId, player.getUniqueId(), written);
+        }
+        return data;
+    }
+
+    /** Takes off the player everything {@link #lastState} saved. */
+    void empty(Player player) {
+        ItemStack[] carried = player.getInventory().getContents();
+        ItemStack[] left = new ItemStack[carried.length];
+        // what stays belongs to them or another plugin, see keepWithPlayer; nothing is restored, so nothing is displaced
+        keepWithPlayer(left, carried, externallyManagedSlots(), PlayerStateService::keptAcrossProfiles);
+        player.getInventory().setContents(left);
+        player.getEnderChest().clear();
+        player.setLevel(0);
+        player.setExp(0f);
+        player.updateInventory();
+    }
+
     /** Capture the player's current state into {@code profileId}'s saved data + eco shadow. */
     public boolean save(Player player, UUID profileId) {
         ProfileData data = capture(player, profileId);
         if (data == null) {
             return false;
         }
-        boolean written = rows.saveNow(profileId, player.getUniqueId(), data);
+        boolean written = rows.saveNow(profileId, player.getUniqueId(), data, target(player));
         plugin.eco().save(player.getUniqueId(), profileId);
         // the native bank is keyed by (profile, player), so it is already per-profile
         return written;
@@ -75,7 +110,7 @@ public final class PlayerStateService {
         if (data == null) {
             return CompletableFuture.completedFuture(false);
         }
-        CompletableFuture<Boolean> written = rows.saveLaterTracked(profileId, player.getUniqueId(), data);
+        CompletableFuture<Boolean> written = rows.saveLaterTracked(profileId, player.getUniqueId(), data, target(player));
         plugin.eco().save(player.getUniqueId(), profileId);
         return written;
     }

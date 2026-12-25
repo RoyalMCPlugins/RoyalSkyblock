@@ -1,5 +1,6 @@
 package com.mystipixel.royalskyblock.profile;
 
+import com.mystipixel.royalskyblock.data.ProfileRows;
 import com.mystipixel.royalskyblock.data.Storage;
 import org.jetbrains.annotations.Nullable;
 
@@ -62,12 +63,16 @@ final class ProfileRowWriter {
 
     // Writes now. Waits only if a background write of this same row is mid-flight, so it lands after it.
     boolean saveNow(UUID profileId, UUID player, ProfileData data) {
+        return saveNow(profileId, player, data, storage::saveProfileData);
+    }
+
+    boolean saveNow(UUID profileId, UUID player, ProfileData data, ProfileRows to) {
         long ticket = tickets.incrementAndGet();
         Slot slot = take(new Key(profileId, player), ticket, null);
         synchronized (slot) {
             boolean written = false;
             try {
-                written = storage.saveProfileData(profileId, player, data);
+                written = to.write(profileId, player, data);
             } finally {
                 slot.settle(ticket, written);
             }
@@ -89,7 +94,7 @@ final class ProfileRowWriter {
 
     // data must already be captured (serialized) by the caller; only the storage write is deferred
     void saveLater(UUID profileId, UUID player, ProfileData data) {
-        saveLater(profileId, player, data, null);
+        saveLater(profileId, player, data, storage::saveProfileData, null);
     }
 
     /**
@@ -98,12 +103,30 @@ final class ProfileRowWriter {
      * completes exceptionally.
      */
     CompletableFuture<Boolean> saveLaterTracked(UUID profileId, UUID player, ProfileData data) {
+        return saveLaterTracked(profileId, player, data, storage::saveProfileData);
+    }
+
+    CompletableFuture<Boolean> saveLaterTracked(UUID profileId, UUID player, ProfileData data, ProfileRows to) {
         CompletableFuture<Boolean> written = new CompletableFuture<>();
-        saveLater(profileId, player, data, written);
+        saveLater(profileId, player, data, to, written);
         return written;
     }
 
-    private void saveLater(UUID profileId, UUID player, ProfileData data, @Nullable CompletableFuture<Boolean> written) {
+    /**
+     * Something else writes the row from here on: queued saves of it are skipped, and whoever waits for one hears
+     * how that write ended. Waits for a save that is running.
+     */
+    void handOff(UUID profileId, UUID player, CompletableFuture<Boolean> written) {
+        long ticket = tickets.incrementAndGet();
+        Slot slot = take(new Key(profileId, player), ticket, null);
+        synchronized (slot) {
+            // only to let a running write finish
+        }
+        written.whenComplete((ok, error) -> slot.settle(ticket, error == null && ok));
+    }
+
+    private void saveLater(UUID profileId, UUID player, ProfileData data, ProfileRows to,
+                           @Nullable CompletableFuture<Boolean> written) {
         Key key = new Key(profileId, player);
         long ticket = tickets.incrementAndGet();
         slots.compute(key, (k, existing) -> {
@@ -116,7 +139,7 @@ final class ProfileRowWriter {
             return slot;
         });
         try {
-            background.execute(() -> writeIfCurrent(key, ticket, data));
+            background.execute(() -> writeIfCurrent(key, ticket, data, to));
         } catch (RuntimeException rejected) {
             if (written != null) {
                 written.complete(false);
@@ -143,7 +166,7 @@ final class ProfileRowWriter {
     }
 
     // a missing slot means the player's rows were dropped after a newer save, which counts as superseded
-    private void writeIfCurrent(Key key, long ticket, ProfileData data) {
+    private void writeIfCurrent(Key key, long ticket, ProfileData data, ProfileRows to) {
         Slot slot = slots.get(key);
         if (slot == null) {
             return;
@@ -155,7 +178,7 @@ final class ProfileRowWriter {
             boolean written = false;
             slot.writing = true;
             try {
-                written = storage.saveProfileData(key.profileId(), key.player(), data);
+                written = to.write(key.profileId(), key.player(), data);
             } finally {
                 slot.writing = false;
                 slot.settle(ticket, written);

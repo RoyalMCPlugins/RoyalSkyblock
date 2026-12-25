@@ -357,7 +357,8 @@ public final class GuiManager implements Listener {
                             ? plugin.messages().raw(reason.reason())
                             : plugin.messages().raw("profile.errors.storage");
                     Bukkit.getScheduler().runTask(plugin, () -> {
-                        if (viewer.isOnline()) {
+                        if (viewer.isOnline()
+                                && (plugin.travel() == null || !plugin.travel().followHome(viewer, error))) {
                             plugin.messages().send(viewer, "profile.switch-failed", "error", why);
                         }
                     });
@@ -786,6 +787,10 @@ public final class GuiManager implements Listener {
         plugin.islands().teleportVisitor(viewer, island).whenComplete((ok, error) ->
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     var hosted = com.mystipixel.royalskyblock.island.IslandHostedElsewhereException.find(error);
+                    if (hosted != null && plugin.travel() != null
+                            && plugin.travel().followToVisit(viewer, error, prof.id(), ownerName)) {
+                        return;
+                    }
                     if (hosted != null) {
                         plugin.messages().send(viewer, "visit.hosted-elsewhere", "player", ownerName,
                                 "server", hosted.holder());
@@ -1266,7 +1271,6 @@ public final class GuiManager implements Listener {
                     plugin.messages().send(viewer, "coop.invite-error", "error", plugin.messages().raw(error));
                 } else {
                     plugin.messages().send(viewer, "coop.invite-sent", "player", target.getName());
-                    plugin.messages().sendInvite(target, viewer.getName());
                 }
                 open(viewer, COOP);
             });

@@ -222,6 +222,28 @@ public final class UpgradeManager {
      * completes on the main thread.
      */
     public CompletableFuture<PurchaseResult> start(Player player, Island island, UpgradeDef def) {
+        return paying(player, begin(player, island, def));
+    }
+
+    // players with a purchase running, and how many: a charge or refund may still come
+    private final Map<UUID, Integer> paying = new ConcurrentHashMap<>();
+
+    /** Whether a purchase of this player's is still running (its money may yet move). */
+    public boolean paying(UUID player) {
+        return paying.containsKey(player);
+    }
+
+    private CompletableFuture<PurchaseResult> paying(Player player, CompletableFuture<PurchaseResult> purchase) {
+        UUID uuid = player.getUniqueId();
+        if (purchase.isDone()) {
+            return purchase;
+        }
+        paying.merge(uuid, 1, Integer::sum);
+        return purchase.whenComplete((result, error) ->
+                paying.computeIfPresent(uuid, (key, count) -> count > 1 ? count - 1 : null));
+    }
+
+    private CompletableFuture<PurchaseResult> begin(Player player, Island island, UpgradeDef def) {
         int current = island.upgradeTier(def.key());
         UpgradeTier next = current >= def.maxTier() ? null : def.nextTier(current);
         if (next == null) {
@@ -290,6 +312,10 @@ public final class UpgradeManager {
 
     /** Pay the skip cost to finish an in-progress upgrade now. The future completes on the main thread. */
     public CompletableFuture<PurchaseResult> skip(Player player, Island island, UpgradeDef def) {
+        return paying(player, payToSkip(player, island, def));
+    }
+
+    private CompletableFuture<PurchaseResult> payToSkip(Player player, Island island, UpgradeDef def) {
         UUID islandId = island.id();
         return onDb("read upgrade timer", () -> plugin.storage().getPending(islandId)).thenCompose(rows -> {
             PendingUpgrade pu = rows.stream().filter(p -> p.upgradeKey().equals(def.key())).findFirst().orElse(null);

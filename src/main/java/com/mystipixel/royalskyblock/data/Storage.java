@@ -6,6 +6,7 @@ import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.profile.CoopEvent;
 import com.mystipixel.royalskyblock.profile.CoopForfeit;
+import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
@@ -201,6 +202,34 @@ public interface Storage {
      */
     default long lastSeen(UUID player) {
         return 0L;
+    }
+
+    /** Whether coop invites are stored here; otherwise the server they were sent on keeps them in memory. */
+    default boolean keepsInvites() {
+        return false;
+    }
+
+    /** Stores an invite, replacing the player's last one. */
+    default void putInvite(CoopInvite invite, java.time.Duration valid) {
+        throw new UnsupportedOperationException();
+    }
+
+    /** Removes the player's invite and returns it, also when it has run out; null when there is none. */
+    default @Nullable CoopInvite takeInvite(UUID player) {
+        return null;
+    }
+
+    default void dropInvites(UUID profileId) {
+    }
+
+    /** Every invite that can still be accepted. */
+    default List<CoopInvite> openInvites() {
+        return List.of();
+    }
+
+    /** Players on any profile's roster with this name, ignoring case; two after a name changed hands. */
+    default List<ProfileMember> membersNamed(String name) {
+        return List.of();
     }
 
     /**

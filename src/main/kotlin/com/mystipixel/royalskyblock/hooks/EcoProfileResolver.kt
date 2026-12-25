@@ -16,9 +16,12 @@ object EcoProfileResolver {
 
     private const val RESOLVER_CLASS = "com.willfp.eco.core.data.PlayerProfileResolver"
 
-    // each online player's profile as the plugin began to shut down; null while it runs
+    // where each online player's data belonged as the plugin began to shut down; null while it runs
     @Volatile
     private var frozen: Map<UUID, UUID>? = null
+
+    // where a player's data goes who is still connected but whom another server has already: nothing real
+    private fun nowhere(player: UUID): UUID = UUID.nameUUIDFromBytes("rsb-elsewhere:$player".toByteArray())
 
     /**
      * From here on answer from the profiles players are on now. eco and its plugins may still save players after
@@ -28,7 +31,9 @@ object EcoProfileResolver {
     fun freeze(plugin: RoyalSkyblockPlugin) {
         val profiles = plugin.profilesOrNull() ?: return
         frozen = plugin.server.onlinePlayers.mapNotNull { player ->
-            profiles.loadedActiveProfileId(player.uniqueId)?.let { player.uniqueId to it }
+            val uuid = player.uniqueId
+            if (profiles.handedOver(uuid)) uuid to nowhere(uuid)
+            else profiles.loadedActiveProfileId(uuid)?.let { uuid to EcoProfileBridge.shadowUuid(uuid, it) }
         }.toMap()
     }
 
@@ -66,9 +71,10 @@ object EcoProfileResolver {
     // can be determined (startup, or never picked one).
     private fun resolve(plugin: RoyalSkyblockPlugin, player: OfflinePlayer): UUID {
         frozen?.let { last ->
-            return last[player.uniqueId]?.let { EcoProfileBridge.shadowUuid(player.uniqueId, it) } ?: player.uniqueId
+            return last[player.uniqueId] ?: player.uniqueId
         }
         val profiles = plugin.profilesOrNull() ?: return player.uniqueId
+        if (profiles.handedOver(player.uniqueId)) return nowhere(player.uniqueId)
         // offline players are not added to the online cache: see ProfileManager.peekActiveProfileId
         val active = (if (player.isOnline) profiles.getActiveProfileId(player.uniqueId)
             else profiles.peekActiveProfileId(player.uniqueId)) ?: return player.uniqueId
