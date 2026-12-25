@@ -428,6 +428,7 @@ messages:
       - "&8» &e/is admin bank <player> [coop] [set <amount>] &7- view or set a bank account"
       - "&8» &e/is admin trash <list|restore <archive> <player>> &7- deleted-island archives"
       - "&8» &e/is admin orphans [purge] &7- worlds no island row references"
+      - "&8» &e/is admin worlds copy <file-to-mysql|mysql-to-file> &7- after changing world.slime-data-source"
       - "&8» &e/is admin npc-open <player> <command> &7- run a command for a player (hub NPCs)"
     backend-not-ready: "&cWorld backend not ready: is the server running Advanced Slime Paper?"
     # /is admin info, tp, delete, transfer and bank: a player's active profile, online or not
@@ -481,6 +482,18 @@ messages:
       restore-failed: "&cRestore failed: &f%error%"
       restored: "&aRestored &f%archive%&a as %player%'s island. &7/is home takes them there; upgrades and level start fresh (they lived in the deleted rows): the level recalculates on &e/is level recalc&7."
       usage: "&cUsage: &e/is admin trash <list|restore <archive> <player>>"
+    worlds:
+      usage: "&cUsage: &e/is admin worlds copy <file-to-mysql|mysql-to-file> [overwrite]"
+      busy: "&cThe worlds are being copied already."
+      started: "&7Copying the worlds, islands and Gardens. This can take a while…"
+      # %copied% %same% (were there already)
+      done: "&aCopied &f%copied%&a world(s). &7%same% were there already. The originals are untouched."
+      # %count%
+      different: "&e%count% world(s) were left alone: another one by that name is there already (names in the console). &7Add &foverwrite&7 to replace them: only for the store that is not in use, and only with every other server that shares it stopped."
+      open: "&e%count% world(s) are open right now and were not copied. &7Run this again with nobody online."
+      # %count%
+      some-failed: "&c%count% world(s) could not be copied. &7Which ones and why is in the console."
+      failed: "&cCould not copy the worlds: &f%error%"
     orphans:
       list-failed: "&cCould not list the world store: &f%error%"
       database-failed: "&cThe database didn't answer, so nothing was scanned or moved: &f%error%"

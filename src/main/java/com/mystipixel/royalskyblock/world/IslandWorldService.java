@@ -79,6 +79,50 @@ public interface IslandWorldService {
      */
     java.util.List<String> listWorldNames() throws Exception;
 
+    /** Asked right before a world is written or deleted, on the thread that does it. */
+    @FunctionalInterface
+    interface SaveCheck {
+        /** False, or an exception, keeps the store as it is. */
+        boolean mayWrite(String worldName) throws Exception;
+    }
+
+    /**
+     * For an extension that shares its own worlds between servers: while {@code world.slime-data-source} is mysql,
+     * worlds whose names start with {@code prefix} are only written and deleted when {@code check} allows it. Null
+     * takes the check away.
+     */
+    default void guardSaves(String prefix, @org.jetbrains.annotations.Nullable SaveCheck check) {
+    }
+
+    /** Where deleted worlds go if the store itself can keep them; null for the trash folder. */
+    default @org.jetbrains.annotations.Nullable WorldArchive archive() {
+        return null;
+    }
+
+    /**
+     * How a copy between the world stores went.
+     *
+     * @param copied    how many worlds were written
+     * @param same      how many were there already, the same
+     * @param different left alone because the other store has other contents under that name
+     * @param open      left out because they are loaded on this server
+     * @param failed    the ones that could not be copied, each with the reason
+     */
+    record CopyResult(int copied, int same, java.util.List<String> different, java.util.List<String> open,
+                      java.util.List<String> failed) {
+    }
+
+    /**
+     * Copies every stored world from the files to the database, or back. The source keeps its worlds. Blocking: call
+     * off the main thread.
+     *
+     * @param overwrite replace different worlds as well, keeping what a database had in its trash; refused for the
+     *                  store in use
+     */
+    default CopyResult copyWorlds(boolean toMysql, boolean overwrite) throws Exception {
+        throw new UnsupportedOperationException("this world backend has only one store");
+    }
+
     /** Release any resources (connection pools, registered loaders) on plugin disable. */
     void shutdown();
 }

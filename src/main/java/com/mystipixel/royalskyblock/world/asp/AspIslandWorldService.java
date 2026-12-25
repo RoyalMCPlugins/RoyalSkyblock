@@ -9,12 +9,15 @@ import com.infernalsuite.asp.api.world.properties.SlimeProperties;
 import com.infernalsuite.asp.api.world.properties.SlimePropertyMap;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
+import com.mystipixel.royalskyblock.world.WorldArchive;
 import com.mystipixel.royalskyblock.world.asp.loaders.RsbFileLoader;
 import com.mystipixel.royalskyblock.world.asp.loaders.RsbMysqlLoader;
 import com.mystipixel.royalskyblock.world.asp.loaders.SaveTrackingLoader;
+import com.mystipixel.royalskyblock.world.asp.loaders.WorldCopy;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,6 +39,9 @@ public final class AspIslandWorldService implements IslandWorldService {
 
     private AdvancedSlimePaperAPI asp;
     private SaveTrackingLoader loader;
+    private volatile WorldArchive archive;
+    // world name prefix -> whether its extension lets this server write
+    private final java.util.Map<String, SaveCheck> checks = new java.util.concurrent.ConcurrentHashMap<>();
     // every world this service created or loaded and has not unloaded or deleted: what it saves at shutdown
     private final java.util.Set<String> ownWorlds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -57,7 +63,13 @@ public final class AspIslandWorldService implements IslandWorldService {
             SlimeLoader source = buildLoader();
             // only a source other servers share can be overwritten from here
             this.loader = source instanceof RsbMysqlLoader
-                    ? new SaveTrackingLoader(source, this::refuseLostIsland) : new SaveTrackingLoader(source);
+                    ? new SaveTrackingLoader(source, sharedGuard()) : new SaveTrackingLoader(source);
+            if (source instanceof RsbMysqlLoader mysql) {
+                this.archive = mysql;
+                warnAboutFiles(mysql);
+            } else {
+                this.archive = null;
+            }
             plugin.getLogger().info("Island world backend ready (ASP, source="
                     + plugin.conf().getString("world.slime-data-source", "file") + ").");
         }, async);
@@ -269,6 +281,7 @@ public final class AspIslandWorldService implements IslandWorldService {
         }
         this.asp = null;
         this.loader = null;
+        this.archive = null;
     }
 
     // Throws on failure: every caller acts on the result. ASP's saveWorld logs a failed write on a loaded
@@ -281,6 +294,89 @@ public final class AspIslandWorldService implements IslandWorldService {
         } catch (Exception e) {
             throw new IllegalStateException("Failed to save island world '" + world.getName() + "': "
                     + e.getMessage(), e);
+        }
+    }
+
+    private SaveTrackingLoader.SaveGuard sharedGuard() {
+        return new SaveTrackingLoader.SaveGuard() {
+            @Override
+            public void check(String worldName) throws IOException {
+                if (!checkedByExtension(worldName)) {
+                    refuseLostIsland(worldName);
+                }
+            }
+
+            @Override
+            public void checkDelete(String worldName) throws IOException {
+                checkedByExtension(worldName);         // islands are deleted unloaded, when no server hosts them
+            }
+        };
+    }
+
+    // False if the world is no extension's business; throws if it must not be touched.
+    private boolean checkedByExtension(String worldName) throws IOException {
+        for (java.util.Map.Entry<String, SaveCheck> entry : checks.entrySet()) {
+            if (!worldName.startsWith(entry.getKey())) {
+                continue;
+            }
+            boolean allowed;
+            try {
+                allowed = entry.getValue().mayWrite(worldName);
+            } catch (Exception e) {
+                throw new IOException("could not check which server has it: " + e.getMessage(), e);
+            }
+            if (!allowed) {
+                throw new IOException("another server has it, so this copy was not saved");
+            }
+            return true;
+        }
+        if (worldName.startsWith("garden_") && plugin.gardensAreShared()) {
+            throw new IOException("RoyalGarden is not running, so nobody knows which server has it");
+        }
+        return false;
+    }
+
+    @Override
+    public void guardSaves(String prefix, @Nullable SaveCheck check) {
+        if (check == null) {
+            checks.remove(prefix);
+        } else {
+            checks.put(prefix, check);
+        }
+    }
+
+    @Override
+    public @Nullable WorldArchive archive() {
+        return archive;
+    }
+
+    @Override
+    public CopyResult copyWorlds(boolean toMysql, boolean overwrite) throws Exception {
+        boolean liveIsMysql = archive != null;
+        if (overwrite && toMysql == liveIsMysql) {
+            throw new IOException("worlds that are in use can't be overwritten");
+        }
+        try (RsbMysqlLoader mysql = mysqlLoader()) {
+            RsbFileLoader files = new RsbFileLoader(worldFolder());
+            return WorldCopy.run(files, mysql, toMysql, overwrite, this::isLoaded);
+        }
+    }
+
+    // Worlds in files are not found while the data source is mysql, so say how to bring them over.
+    private void warnAboutFiles(RsbMysqlLoader mysql) {
+        if (!worldFolder().isDirectory()) {
+            return;
+        }
+        try {
+            java.util.Set<String> missing = new java.util.HashSet<>(new RsbFileLoader(worldFolder()).listWorlds());
+            missing.removeAll(new java.util.HashSet<>(mysql.listWorlds()));
+            if (!missing.isEmpty()) {
+                plugin.getLogger().warning(missing.size() + " world(s) in slime-worlds/ are not in the database, and"
+                        + " world.slime-data-source is mysql, so they can't be opened. Copy them with /is admin worlds"
+                        + " copy file-to-mysql, or delete the files if they are not needed.");
+            }
+        } catch (IOException e) {
+            plugin.getLogger().warning("Could not compare slime-worlds/ with the database: " + e.getMessage());
         }
     }
 
@@ -300,29 +396,36 @@ public final class AspIslandWorldService implements IslandWorldService {
         String source = plugin.conf().getString("world.slime-data-source", "file").toLowerCase();
         switch (source) {
             case "mysql" -> {
-                ConfigurationSection my = plugin.conf().getConfigurationSection("storage.mysql");
-                if (my == null) {
-                    throw new IllegalStateException("world.slime-data-source is 'mysql' but storage.mysql is missing.");
-                }
-                try {
-                    return new RsbMysqlLoader(
-                            my.getString("host", "localhost"),
-                            my.getInt("port", 3306),
-                            my.getString("database", "royalskyblock"),
-                            my.getString("username", "root"),
-                            my.getString("password", ""),
-                            com.mystipixel.royalskyblock.data.SqlSettings.mysqlProperties(my),
-                            my.getInt("pool-size", 10));
-                } catch (Exception e) {
-                    throw new IllegalStateException("Could not connect the RoyalSkyblock MySQL slime loader.", e);
-                }
+                return mysqlLoader();
             }
             case "mongo" -> throw new IllegalStateException(
                     "world.slime-data-source 'mongo' is not wired yet: use 'file' or 'mysql'.");
             default -> {
-                File dir = new File(plugin.getDataFolder(), "slime-worlds");
-                return new RsbFileLoader(dir);
+                return new RsbFileLoader(worldFolder());
             }
+        }
+    }
+
+    private File worldFolder() {
+        return new File(plugin.getDataFolder(), "slime-worlds");
+    }
+
+    private RsbMysqlLoader mysqlLoader() {
+        ConfigurationSection my = plugin.conf().getConfigurationSection("storage.mysql");
+        if (my == null) {
+            throw new IllegalStateException("the storage.mysql block in config.yml is missing.");
+        }
+        try {
+            return new RsbMysqlLoader(
+                    my.getString("host", "localhost"),
+                    my.getInt("port", 3306),
+                    my.getString("database", "royalskyblock"),
+                    my.getString("username", "root"),
+                    my.getString("password", ""),
+                    com.mystipixel.royalskyblock.data.SqlSettings.mysqlProperties(my),
+                    my.getInt("pool-size", 10));
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not connect the RoyalSkyblock MySQL slime loader.", e);
         }
     }
 

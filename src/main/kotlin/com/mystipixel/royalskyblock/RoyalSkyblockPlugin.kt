@@ -955,6 +955,19 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     /** eco loads extensions before the plugin is enabled. */
     fun hasExtension(name: String): Boolean = extensionLoader.loadedExtensions.any { it.name == name }
 
+    /**
+     * Whether RoyalGarden keeps its Gardens where several servers can share them. Asked by reflection: it is updated
+     * separately, and older versions can't.
+     */
+    fun gardensAreShared(): Boolean {
+        val garden = extensionLoader.loadedExtensions.firstOrNull { it.name == "RoyalGarden" } ?: return false
+        return try {
+            garden.javaClass.getMethod("sharedBetweenServers").invoke(garden) == true
+        } catch (_: ReflectiveOperationException) {
+            false
+        }
+    }
+
     /** Sends players after islands open on another server; null when [network] is. */
     fun travel(): IslandTravel? = islandTravel
 
