@@ -239,6 +239,8 @@ How each movement counts in EconGuard's detection:
 - A coop bank withdrawal is split by who paid the money in. Your own deposits coming back are not
   incoming. Money another member deposited is incoming, with that member as counterparty. Money with no
   known depositor (paid in before the last restart, or coop interest) is incoming with no counterparty.
+- What a former coop member left behind and another member claims (`coop.leaving.settlement: forfeit`) is incoming
+  as `coop-claimed`, with the former member as counterparty.
 - Interest on a personal account is incoming with no counterparty. Coop interest is not reported when
   it is claimed, because no member has it yet; it counts when someone withdraws it.
 
@@ -265,6 +267,26 @@ that database, since players would be at zero there afterwards.
 Because everything is kept per profile, **starting the server without RoyalSkyblock shows zero coins and levels** in
 the eco plugins. Nothing is lost: with RoyalSkyblock back, the profiles are as they were. What players earn in between
 stays stored under the player and does not reach a profile.
+
+## RoyalBank
+
+RoyalSkyblock has its own bank, with an account for every profile and one for every coop. Don't run RoyalBank beside it:
+it keeps one account per player for all profiles. The console warns when both are installed.
+
+## Removing RoyalSkyblock
+
+Nothing is deleted when you remove the jar, but most of what players have is kept per profile, and **can't be reached
+without RoyalSkyblock**:
+
+- islands and everything on them,
+- the inventory, ender chest and XP of every profile except the last one the player was on,
+- the money in the island bank,
+- coins, skills, pets and everything else in the eco plugins, on every profile. They show zero.
+
+There is no command that pays this out. If you want players to keep something, let them take it to the profile they
+last play on, and empty the banks, before you remove it. Put the jar back and everything is there again.
+
+Take a backup before you add the jar again: a player's inventory is then replaced by the one from their profile.
 
 ## Graceful degradation
 

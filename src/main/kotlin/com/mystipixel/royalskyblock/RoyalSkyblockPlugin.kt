@@ -407,6 +407,10 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         val foreign = ForeignItemListener(this)
         this.foreignItems = foreign
         server.pluginManager.registerEvents(foreign, this)
+        if (server.pluginManager.getPlugin("RoyalBank") != null) {
+            logger.warning("RoyalBank is installed too. RoyalSkyblock has its own bank with an account per profile, and " +
+                "the two are not meant to run together: see \"RoyalBank\" in the README.")
+        }
         server.pluginManager.registerEvents(guiManager!!, this)
         server.pluginManager.registerEvents(borderService!!, this)
 

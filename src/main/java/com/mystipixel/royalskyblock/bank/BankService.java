@@ -364,6 +364,11 @@ public final class BankService {
      * economy, or the ledger write failed), in which case nothing moved.
      */
     public double payOutAll(Player purse, String id, String note) {
+        return payOutAll(purse, id, note, purse.getUniqueId(), purse.getName());
+    }
+
+    /** As above, for an account that belonged to {@code owner}. */
+    public double payOutAll(Player purse, String id, String note, UUID owner, @Nullable String ownerName) {
         invalidate(id);   // an old or failed read must not settle the payout as "nothing to pay"
         if (!readable(id)) {
             return -1;
@@ -404,7 +409,7 @@ public final class BankService {
             }
             return -1;
         }
-        audit.paidOut(purse.getUniqueId(), purse.getName(), amount);
+        reportPayout(purse, amount, owner, ownerName);
         return amount;
     }
 
@@ -414,6 +419,11 @@ public final class BankService {
      * moved, or -1 if it couldn't be moved (it is still where it was).
      */
     public double payOutPurse(Player to, UUID shadow) {
+        return payOutPurse(to, shadow, to.getUniqueId(), to.getName());
+    }
+
+    /** As above, for a purse that belonged to {@code owner}. */
+    public double payOutPurse(Player to, UUID shadow, UUID owner, @Nullable String ownerName) {
         if (pursesUnreachable()) {
             return -1;
         }
@@ -422,7 +432,19 @@ public final class BankService {
         }
         double[] moved = {-1};
         plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
+        if (moved[0] > 0) {
+            reportPayout(to, moved[0], owner, ownerName);
+        }
         return moved[0];
+    }
+
+    // their own money back is not income; someone else's is
+    private void reportPayout(Player to, double amount, UUID owner, @Nullable String ownerName) {
+        if (owner.equals(to.getUniqueId())) {
+            audit.paidOut(to.getUniqueId(), to.getName(), amount);
+        } else {
+            audit.claimed(to.getUniqueId(), to.getName(), amount, owner, ownerName);
+        }
     }
 
     /** Whether the purses of former coop profiles can't be read now; settle nothing that includes one until then. */
@@ -442,7 +464,6 @@ public final class BankService {
             }
             return -1;
         }
-        audit.paidOut(to.getUniqueId(), to.getName(), amount);
         return amount;
     }
 
