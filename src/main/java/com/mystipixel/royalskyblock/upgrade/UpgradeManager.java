@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.upgrade;
 
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.config.PluginEffects;
 import com.mystipixel.royalskyblock.config.YamlFiles;
 import com.mystipixel.royalskyblock.currency.Cost;
 import com.mystipixel.royalskyblock.data.Storage;
@@ -551,6 +552,13 @@ public final class UpgradeManager {
                         purchasable = n - 1;
                         plugin.getLogger().warning(where + "can't be bought, along with any tier after it, until"
                                 + " the value above is fixed. Islands that already have it keep it.");
+                    }
+                    String needed = effect == UpgradeEffect.NONE
+                            ? PluginEffects.uselessWithout(t, PluginEffects::installed) : null;
+                    if (needed != null && purchasable < 0) {
+                        purchasable = n - 1;
+                        plugin.getLogger().warning(where + "can't be bought, along with any tier after it: it does"
+                                + " nothing without " + needed + ".");
                     }
                     tiers.add(new UpgradeTier(n, t.getDouble("value"),
                             cost != null ? cost : new Cost("", 0), skipCost != null ? skipCost : new Cost("", 0),

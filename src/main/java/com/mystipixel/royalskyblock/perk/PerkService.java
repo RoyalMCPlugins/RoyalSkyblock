@@ -1,6 +1,7 @@
 package com.mystipixel.royalskyblock.perk;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.config.PluginEffects;
 import com.mystipixel.royalskyblock.island.Island;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
@@ -140,6 +141,9 @@ public final class PerkService {
 
     // p is the file itself for a folder perk, or a section of the legacy file
     private void loadPerk(String key, ConfigurationSection p) {
+        if (PluginEffects.uselessWithout(p, PluginEffects::installed) != null) {
+            return;     // nothing left of it: don't promise it in the menu. RoyalHolders logs which plugin it needs
+        }
         {
             {
                 Material icon = Material.matchMaterial(p.getString("icon", "nether_star").toUpperCase(Locale.ROOT));

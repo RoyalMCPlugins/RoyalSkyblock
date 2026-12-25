@@ -32,6 +32,9 @@ object RoyalHolders {
     // track key -> tier number -> holder
     private var upgradeHolders: Map<String, Map<Int, RoyalHolder>> = emptyMap()
 
+    // plugin -> what lost effects because it isn't installed, as last logged
+    private var skipped: Map<String, Set<String>> = emptyMap()
+
     /** Register the provider once, during enable. */
     fun register(plugin: RoyalSkyblockPlugin) {
         reload(plugin)
@@ -40,25 +43,37 @@ object RoyalHolders {
 
     /** Recompile every chain from disk. Safe to call repeatedly; called on reload. */
     fun reload(plugin: RoyalSkyblockPlugin) {
-        perkHolders = compilePerks(plugin)
-        upgradeHolders = compileUpgrades(plugin)
+        val missing = sortedMapOf<String, MutableSet<String>>()
+        val skip = { content: String -> { needs: String -> missing.getOrPut(needs) { linkedSetOf() }.add(content); Unit } }
+        perkHolders = compilePerks(plugin, skip)
+        upgradeHolders = compileUpgrades(plugin, skip)
+        if (missing != skipped) {
+            // startup compiles twice, and most reloads change nothing here
+            missing.forEach { (needs, content) ->
+                plugin.logger.info("$needs isn't installed, so its effects are left out of: ${content.joinToString()}.")
+            }
+            skipped = missing
+        }
         refreshAll()
     }
 
     // Every perk's effects/conditions. Must read the same sources as PerkService (perks/<id>.yml and a
     // legacy perks.yml), or folder perks load without their chains and nothing errors.
-    private fun compilePerks(plugin: RoyalSkyblockPlugin): Map<String, RoyalHolder> {
+    private fun compilePerks(plugin: RoyalSkyblockPlugin, skip: (String) -> (String) -> Unit): Map<String, RoyalHolder> {
         val out = mutableMapOf<String, RoyalHolder>()
         for ((key, entry) in sections(plugin, "perks.yml", "perks", "perks")) {
             val context = ViolationContext(plugin, "perk $key")
             val id = NamespacedKey(plugin, "perk_${key.lowercase()}")
-            compileRoyalHolder(plugin, id, entry, context)?.let { out[key] = it }
+            compileRoyalHolder(plugin, id, entry, context, skip("perk $key"))?.let { out[key] = it }
         }
         return out
     }
 
     // The chain lives on an individual tier; same two sources as UpgradeManager.
-    private fun compileUpgrades(plugin: RoyalSkyblockPlugin): Map<String, Map<Int, RoyalHolder>> {
+    private fun compileUpgrades(
+        plugin: RoyalSkyblockPlugin,
+        skip: (String) -> (String) -> Unit
+    ): Map<String, Map<Int, RoyalHolder>> {
         val out = mutableMapOf<String, Map<Int, RoyalHolder>>()
         for ((track, section) in sections(plugin, "upgrades.yml", null, "upgrades")) {
             val tiers = section.getConfigurationSection("tiers") ?: continue
@@ -68,7 +83,8 @@ object RoyalHolders {
                 val tier = tiers.getConfigurationSection(tierKey) ?: continue
                 val context = ViolationContext(plugin, "upgrade $track tier $tierNumber")
                 val id = NamespacedKey(plugin, "upgrade_${track.lowercase()}_$tierNumber")
-                compileRoyalHolder(plugin, id, tier, context)?.let { perTier[tierNumber] = it }
+                compileRoyalHolder(plugin, id, tier, context, skip("upgrade $track tier $tierNumber"))
+                    ?.let { perTier[tierNumber] = it }
             }
             if (perTier.isNotEmpty()) {
                 out[track] = perTier

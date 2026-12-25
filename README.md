@@ -17,6 +17,7 @@ islands without a bloated single world.
 | **Java 25** | Required: Paper 26.2 and the ASP API both require JVM 25. |
 | **Vault + an economy** | Needed for the bank and upgrade/coin costs. Any Vault economy works (EcoBits, Essentials, CMI, …). Without it, the bank and coin costs are disabled. |
 | **EcoItems** | Optional. Makes skills/jobs/coins *per-profile* (swapped on profile switch) and enables EcoItems in upgrade/bank item costs. |
+| **EcoSkills** | Optional. The stat bonuses of Sanctuary tiers 3 to 5 and the `homefield` and `scholar` perks come from it. Without it those tiers give their potion effects only, and the two perks are hidden. |
 | **PlaceholderAPI** | Optional. Used by command-based currencies (e.g. gems) and placeholders. |
 | **WorldEdit / FastAsyncWorldEdit** | Optional. Enables `.schem` starter islands; without it, a built-in generator makes the starter island (grass platform + a cozy oak hut, pond, crop farm, and tree). |
 | **EconGuard** | Optional. If installed, bank deposits, withdrawals, coop bank activity, interest and coins spent on island upgrades are reported to its shared audit ledger. See [EconGuard integration](#econguard-integration). |
