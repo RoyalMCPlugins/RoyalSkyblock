@@ -1477,9 +1477,12 @@ public final class IslandCommand {
             plugin.messages().send(player, "home.no-island");
             return;
         }
-        plugin.upgrades().setTier(island, def, tier);
-        say(sender, "admin.upgrade.set", "tier", String.valueOf(tier),
-                "value", String.valueOf(def.valueAt(tier)), "key", def.key());
+        // not inside this command: Paper would hold the tier's own commands back until it is over
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            plugin.upgrades().setTier(island, def, tier);
+            say(sender, "admin.upgrade.set", "tier", String.valueOf(tier),
+                    "value", String.valueOf(def.valueAt(tier)), "key", def.key());
+        });
     }
 
     private com.mystipixel.royalskyblock.island.@org.jetbrains.annotations.Nullable Island islandOf(Player player) {
