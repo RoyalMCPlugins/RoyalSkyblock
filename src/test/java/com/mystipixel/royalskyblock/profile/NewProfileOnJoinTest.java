@@ -7,7 +7,11 @@ import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.takeover.EcoTakeOver;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
 import org.bukkit.Bukkit;
+import org.bukkit.Statistic;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -44,6 +49,7 @@ class NewProfileOnJoinTest {
     private final Storage storage = mock(Storage.class);
     private final PlayerStateService state = mock(PlayerStateService.class, Mockito.RETURNS_DEEP_STUBS);
     private final Player player = mock(Player.class);
+    private final PersistentDataContainer noted = mock(PersistentDataContainer.class);
     private MockedStatic<Bukkit> bukkit;
     private ProfileManager profiles;
 
@@ -54,6 +60,7 @@ class NewProfileOnJoinTest {
         bukkit.when(() -> Bukkit.getPlayer(PLAYER)).thenReturn(player);
         when(player.getUniqueId()).thenReturn(PLAYER);
         when(player.getName()).thenReturn("Alex");
+        when(player.getPersistentDataContainer()).thenReturn(noted);
         when(plugin.network()).thenReturn(null);
         when(plugin.db()).thenReturn(null);
         when(storage.getProfilesByOwner(PLAYER)).thenReturn(List.of());
@@ -146,6 +153,31 @@ class NewProfileOnJoinTest {
         when(takeOver.beforeLogin(eq(PLAYER), anyBoolean(), any())).thenThrow(new StorageException("down", null));
         profiles.setTakeOver(takeOver);
         assertFalse(profiles.preload(PLAYER));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void whatTheyCarriedWithoutThePluginIsStoredBeforeTheirProfileReplacesIt(boolean stored) {
+        Profile solo = new Profile(UUID.randomUUID(), PLAYER, "Apple", Gamemode.SOLO, 0);
+        solo.putMember(new ProfileMember(PLAYER, "Alex", IslandRole.OWNER, 0));
+        when(storage.getProfilesByOwner(PLAYER)).thenReturn(List.of(solo));
+        when(storage.getActiveProfile(PLAYER)).thenReturn(solo.id());
+        when(noted.get(any(), eq(PersistentDataType.INTEGER))).thenReturn(1000);
+        when(player.getStatistic(Statistic.PLAY_ONE_MINUTE)).thenReturn(5000);
+        ItemStack bread = mock(ItemStack.class);
+        when(bread.getAmount()).thenReturn(3);
+        ProfileData row = ProfileData.fresh();
+        when(state.savedData(any(), eq(PLAYER))).thenReturn(null);
+        when(state.carried(player)).thenReturn(List.of(bread));
+        when(state.leftoverRow(List.of(bread))).thenReturn(row);
+        when(state.rows().saveNow(SetAsideItems.id(PLAYER), PLAYER, row)).thenReturn(stored);
+        when(plugin.messages().raw(any(String.class))).thenReturn("");
+
+        profiles.handleJoin(player);
+
+        verify(state, times(stored ? 1 : 0)).load(eq(player), eq(solo.id()), any());
+        verify(player, times(stored ? 1 : 0)).saveData();
+        assertEquals(!stored, profiles.refused(PLAYER));
     }
 
     private void join(boolean preload) {

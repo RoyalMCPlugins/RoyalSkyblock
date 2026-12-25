@@ -195,6 +195,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is admin delete <player> [confirm]` | Move a player's island into the trash |
 | `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
 | `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |
+| `/is admin items <player> [give]` | See or hand over what a player carried while the server ran without RoyalSkyblock |
 | `/is admin testworld` | Diagnostic: ASP world round-trip |
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |
@@ -283,10 +284,13 @@ without RoyalSkyblock**:
 - the money in the island bank,
 - coins, skills, pets and everything else in the eco plugins, on every profile. They show zero.
 
-There is no command that pays this out. If you want players to keep something, let them take it to the profile they
-last play on, and empty the banks, before you remove it. Put the jar back and everything is there again.
+There is no command that pays this out. A player keeps only the items they carry on the profile they last played on.
 
-Take a backup before you add the jar again: a player's inventory is then replaced by the one from their profile.
+Put the jar back and everything is there again. A player's inventory is then replaced by the one from their profile.
+What they carried is put aside first, less what the profile holds anyway, and the console names the player.
+`/is admin items <player>` shows it, and `give` at the end hands it over into the profile they are on. Look before you
+give: an item that only changed in between, such as a worn sword, is in both. This needs the server's player statistics
+(`stats.disable-saving: false` in spigot.yml), and a player who was online at least once since this was added.
 
 ## Graceful degradation
 

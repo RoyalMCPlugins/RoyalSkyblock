@@ -49,6 +49,7 @@ public final class ProfileManager {
     private final RoyalSkyblockPlugin plugin;
     private final Storage storage;
     private final PlayerStateService state;
+    private final SetAsideItems setAside;
     private final CoopForfeits forfeits;
 
     private final Map<UUID, UUID> activeProfile = new ConcurrentHashMap<>();  // player to active profile
@@ -102,6 +103,7 @@ public final class ProfileManager {
         this.plugin = plugin;
         this.storage = storage;
         this.state = state;
+        this.setAside = new SetAsideItems(plugin, state);
         this.invites = new CoopInvites(storage);
         this.forfeits = new CoopForfeits(plugin, storage, this);
         this.answers = new ReloadSafeTasks(plugin);
@@ -778,6 +780,7 @@ public final class ProfileManager {
 
     /** On join: ensure the player has a profile, then load its state onto them. Main thread. */
     public void handleJoin(Player player) {
+        setAside.joined(player);
         refused.remove(player.getUniqueId());   // a quit that never arrived must not block this session's saves
         if (!claimOnJoin(player)) {
             return;
@@ -819,6 +822,11 @@ public final class ProfileManager {
         activeProfile.remove(uuid);
         player.kick(com.mystipixel.royalskyblock.util.Text.color(plugin.messages().raw("profile.load-failed")));
         return false;
+    }
+
+    /** What players carried from a time without this plugin. */
+    public SetAsideItems setAside() {
+        return setAside;
     }
 
     /** True if the player was kicked on join because their profile couldn't be read. */
@@ -916,7 +924,17 @@ public final class ProfileManager {
             storage.setActiveProfile(uuid, active);
         }
         activeProfile.put(uuid, active);
-        state.load(player, active);
+        loadOnJoin(player, active, null);
+    }
+
+    // data: the profile's row if it was read already
+    private void loadOnJoin(Player player, UUID profile, @Nullable ProfileData data) {
+        if (setAside.waiting(player.getUniqueId())) {
+            data = data != null ? data : state.savedData(profile, player.getUniqueId());
+            setAside.store(player, data);
+        }
+        state.load(player, profile, data);
+        setAside.loaded(player);
     }
 
     // A player who has no profile. Their very first one takes over what they carry, from before this plugin. After
@@ -928,9 +946,10 @@ public final class ProfileManager {
         activeProfile.put(uuid, created);
         prepared.remove(uuid);
         if (lastActive != null) {
-            state.load(player, created, ProfileData.fresh());
+            loadOnJoin(player, created, ProfileData.fresh());
             return;
         }
+        setAside.forget(uuid);   // all they carry becomes the profile's
         state.notes().loaded(uuid, created, Map.of());
         state.save(player, created);
     }
@@ -976,11 +995,11 @@ public final class ProfileManager {
             active = profiles.get(0).id();
             storage.setActiveProfile(uuid, active);
             activeProfile.put(uuid, active);
-            state.load(player, active);           // preloaded blob was for a different profile
+            loadOnJoin(player, active, null);     // preloaded blob was for a different profile
             return;
         }
         activeProfile.put(uuid, active);
-        state.load(player, active, ready.data());
+        loadOnJoin(player, active, ready.data());
     }
 
     /**
@@ -998,6 +1017,7 @@ public final class ProfileManager {
 
     private void quit(Player player, boolean shuttingDown) {
         prepared.remove(player.getUniqueId());
+        setAside.forget(player.getUniqueId());
         UUID active = null;
         if (!refused.remove(player.getUniqueId())) {
             try {
@@ -2842,7 +2862,7 @@ public final class ProfileManager {
     }
 
     // the player's inventory, then ender chest, for a coop item payout
-    private static CoopItemPayout.Pockets<org.bukkit.inventory.ItemStack> pockets(Player player) {
+    static CoopItemPayout.Pockets<org.bukkit.inventory.ItemStack> pockets(Player player) {
         return new CoopItemPayout.Pockets<>() {
             @Override
             public Object snapshot() {

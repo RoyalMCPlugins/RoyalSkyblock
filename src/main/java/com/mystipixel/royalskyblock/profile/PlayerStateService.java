@@ -319,6 +319,20 @@ public final class PlayerStateService {
                 .toArray();
     }
 
+    /** What they have on them now, as {@link #itemsOf} lists a saved row. The stacks are copies. */
+    List<ItemStack> carried(Player player) {
+        List<ItemStack> out = new java.util.ArrayList<>();
+        for (ItemStack[] items : new ItemStack[][]{player.getInventory().getContents(),
+                player.getEnderChest().getContents()}) {
+            for (ItemStack item : items) {
+                if (item != null && !item.getType().isAir() && !keptAcrossProfiles(item)) {
+                    out.add(item.clone());
+                }
+            }
+        }
+        return out;
+    }
+
     /**
      * Every item in a saved row (inventory then ender chest, empty slots dropped), for a coop payout.
      * Null if the row can't be decoded, which callers must treat as "keep the row", never "nothing there".

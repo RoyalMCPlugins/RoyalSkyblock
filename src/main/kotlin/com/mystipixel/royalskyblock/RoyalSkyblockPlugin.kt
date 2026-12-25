@@ -489,6 +489,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         // pick up island and profile changes made by other servers on a shared database
         islandManager?.startVersionPoll(100L)
         profileManager?.startVersionPoll(100L)
+        server.scheduler.runTaskTimer(this, Runnable { profileManager?.setAside()?.tick() }, 20L, 20L)
         // live upgrade-menu countdowns (no-op when nothing is cooking)
         server.scheduler.runTaskTimer(this, Runnable { guiManager?.tickOpenMenus() }, 20L, 20L)
         // background level refresh for occupied islands (0 = off)
