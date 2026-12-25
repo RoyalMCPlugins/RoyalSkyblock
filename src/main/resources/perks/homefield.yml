@@ -18,6 +18,7 @@
 
 # Late game: stats, not potions
 # A permanent EcoSkills stat bonus while standing on your own island.
+# Needs EcoSkills; the perk is hidden without it.
 name: "&d&lHome Advantage"
 icon: nether_star
 required-level: 60

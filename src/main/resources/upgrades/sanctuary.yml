@@ -64,7 +64,8 @@ tiers:
         args:
           effect: speed
           level: 1
-      # From here the track stops being potions and starts touching EcoSkills.
+      # From here the track also raises EcoSkills stats. Without EcoSkills those lines are left out
+      # and the tier gives its potion effects only.
       - id: multiply_all_stats
         args:
           multiplier: 1.1

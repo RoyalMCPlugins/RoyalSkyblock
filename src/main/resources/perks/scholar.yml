@@ -17,6 +17,7 @@
 #  multiply_drops want block_item_drop / entity_item_drop / catch_fish, not mine_block.
 
 # Bonus skill xp for mining on your own island.
+# Needs EcoSkills; the perk is hidden without it.
 name: "&5&lIsland Scholar"
 icon: enchanted_book
 required-level: 80
