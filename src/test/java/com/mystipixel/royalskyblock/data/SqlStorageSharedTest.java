@@ -11,6 +11,7 @@ import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -924,5 +925,22 @@ class SqlStorageSharedTest {
         PlayerSessions.Claim again = second.claim(player);
         assertTrue(again.granted() && again.fresh());
         assertFalse(first.save(player, held, UUID.randomUUID(), level(1)));
+    }
+
+    @Test
+    void ofTwoTakeOversOnlyTheFirstCounts() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(null, a.findTakeOver(player));
+        TakeOver first = new TakeOver(player, UUID.randomUUID(), "a",
+                java.util.Map.of("ecobits:coins", new TakeOver.Moved("n10.5", false)), java.util.Set.of("ecobits"),
+                false);
+        TakeOver second = new TakeOver(player, UUID.randomUUID(), "b", java.util.Map.of(), java.util.Set.of(), true);
+        assertEquals(first, a.addTakeOver(first));
+        assertEquals(first, b.addTakeOver(second));
+        b.finishTakeOver(player);
+        assertTrue(a.findTakeOver(player).done());
+        assertEquals(first.moved(), a.findTakeOver(player).moved());
     }
 }

@@ -14,6 +14,7 @@ import com.mystipixel.royalskyblock.data.SqliteMigration
 import com.mystipixel.royalskyblock.data.Storage
 import com.mystipixel.royalskyblock.gui.GuiManager
 import com.mystipixel.royalskyblock.hooks.CombatLevelSource
+import com.mystipixel.royalskyblock.hooks.EcoPlayerValues
 import com.mystipixel.royalskyblock.hooks.EcoProfileBridge
 import com.mystipixel.royalskyblock.hooks.EconGuardHook
 import com.mystipixel.royalskyblock.hooks.EcoProfileResolver
@@ -61,6 +62,7 @@ import com.mystipixel.royalskyblock.profile.SaveRotation
 import com.mystipixel.royalskyblock.simulation.AgeCropSimulator
 import com.mystipixel.royalskyblock.simulation.IslandScanner
 import com.mystipixel.royalskyblock.simulation.StackingPlantSimulator
+import com.mystipixel.royalskyblock.takeover.EcoTakeOver
 import com.mystipixel.royalskyblock.upgrade.UpgradeManager
 import com.mystipixel.royalskyblock.util.ReloadSafeTasks
 import com.mystipixel.royalskyblock.world.IslandWorldRules
@@ -358,6 +360,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.unloadService = IslandUnloadService(this)
         this.islandScanner = IslandScanner(this)
         this.profileManager = ProfileManager(this, store, stateService)
+        if (ecoBridge!!.isResolverActive) {
+            profileManager!!.setTakeOver(ecoTakeOver(store))
+        }
         if (conf().getBoolean("network.enabled", false)) {
             this.playerSwitches = PlayerSwitches.create(this)
         }
@@ -979,6 +984,29 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun isWorldBackendReady(): Boolean = worldBackendReady
 
     fun eco(): EcoProfileBridge = ecoBridge!!
+
+    private fun ecoTakeOver(store: Storage): EcoTakeOver? {
+        val values = EcoPlayerValues.of(server.pluginManager.getPlugin("eco"))
+        if (values == null) {
+            logger.warning("What players have in eco from before RoyalSkyblock can't be moved to their first profile " +
+                "with this eco version.")
+            return null
+        }
+        val setting = { conf().getString("profiles.take-over-eco-data", "auto")!!.lowercase() }
+        if (values.shared() && setting() != "true" && setting() != "false") {
+            logger.warning("eco keeps its data in a shared database, so coins, skills and the like that players had " +
+                "before RoyalSkyblock are not moved to their first profile: a server without RoyalSkyblock may be " +
+                "using them. If none does, set profiles.take-over-eco-data to true before players join: it only " +
+                "works for a player's very first profile. Set it to false to hide this.")
+        }
+        return EcoTakeOver(values, store, {
+            when (setting()) {
+                "true" -> true
+                "false" -> false
+                else -> !values.shared()
+            }
+        }, (store as? SqlStorage)?.serverId() ?: "", logger)
+    }
 
     fun ecoSlot(player: UUID): Int = ecoSlot.getOrDefault(player, 1)
 

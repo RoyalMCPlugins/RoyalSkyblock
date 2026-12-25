@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 
 import java.io.File;
@@ -94,11 +95,14 @@ public final class SqliteMigration {
             profiles = profileCounts[0];
             members = profileCounts[1];
             active = copyActiveProfiles(c);
+            copyTakeOvers(c);
             data = copyProfileData(c);
             pending = copyPending(c);
             int[] bankCounts = copyBank(c);
             accounts = bankCounts[0];
             txns = bankCounts[1];
+        } catch (StorageException e) {
+            problems.add(e.getMessage());
         } catch (SQLException e) {
             problems.add("could not read " + source.getName() + ": " + e.getMessage());
         }
@@ -282,6 +286,20 @@ public final class SqliteMigration {
             }
         }
         return count;
+    }
+
+    private void copyTakeOvers(Connection c) throws SQLException {
+        if (columnsOf(c, "eco_take_overs").isEmpty()) {
+            return;
+        }
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT * FROM eco_take_overs")) {
+            while (rs.next()) {
+                TakeOver takeOver = TakeOver.read(UUID.fromString(rs.getString("player_uuid")),
+                        UUID.fromString(rs.getString("profile_id")), "", rs.getString("moved"),   // no servers there
+                        rs.getString("plugins"), rs.getInt("done") != 0);
+                target.addTakeOver(takeOver);
+            }
+        }
     }
 
     private int copyProfileData(Connection c) throws SQLException {

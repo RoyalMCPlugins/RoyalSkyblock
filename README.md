@@ -252,6 +252,20 @@ the reward ran, so a command that pays later is not seen.
 
 A failed report never fails the bank action or the purchase.
 
+## Adding RoyalSkyblock to a server that already has players
+
+A player's first profile takes over what they carry. It also takes over what they have in the eco plugins (EcoBits
+coins, skills, pets, jobs and so on): that moves to the profile once, while they log in for the first time.
+`profiles.take-over-eco-data` controls it. It needs eco 2026.48 or newer with `profiles.eco-resolver` on.
+
+If eco keeps its data in a shared database, nothing moves unless you set the option to `true`. Do that **before players
+join**, because it only happens for a player's very first profile. And only when no server without RoyalSkyblock uses
+that database, since players would be at zero there afterwards.
+
+Because everything is kept per profile, **starting the server without RoyalSkyblock shows zero coins and levels** in
+the eco plugins. Nothing is lost: with RoyalSkyblock back, the profiles are as they were. What players earn in between
+stays stored under the player and does not reach a profile.
+
 ## Graceful degradation
 
 RoyalSkyblock adapts to whatever the server has:

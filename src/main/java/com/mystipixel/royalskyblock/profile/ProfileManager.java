@@ -18,6 +18,8 @@ import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.network.PlayerSwitches;
+import com.mystipixel.royalskyblock.takeover.EcoTakeOver;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -79,8 +81,13 @@ public final class ProfileManager {
     // still-existing row would be saved straight back.
     private final java.util.Set<UUID> deleting = ConcurrentHashMap.newKeySet();
 
-    private record OfflineActive(@Nullable UUID profileId, long until) {
+    // prepared: see preparedProfileId
+    private record OfflineActive(@Nullable UUID profileId, @Nullable UUID prepared, long until) {
     }
+
+    private @Nullable EcoTakeOver takeOver;
+    // players logging in for the first time whose old eco data is already on the profile they are about to get
+    private final Map<UUID, UUID> prepared = new ConcurrentHashMap<>();
 
     private record ProfileList(List<UUID> ids, long until) {
     }
@@ -509,8 +516,10 @@ public final class ProfileManager {
             return known.profileId();
         }
         UUID stored;
+        TakeOver waiting;
         try {
             stored = storedActive(player);
+            waiting = stored == null && takeOver != null ? storage.findTakeOver(player) : null;
         } catch (com.mystipixel.royalskyblock.data.StorageException e) {
             return null;   // placeholders and eco reads: no answer this time, and nothing cached
         }
@@ -520,8 +529,27 @@ public final class ProfileManager {
                 offlineActive.clear();
             }
         }
-        offlineActive.put(player, new OfflineActive(stored, now + OFFLINE_ACTIVE_TTL_MILLIS));
+        offlineActive.put(player, new OfflineActive(stored, waiting == null ? null : waiting.profile(),
+                now + OFFLINE_ACTIVE_TTL_MILLIS));
         return stored;
+    }
+
+    /**
+     * For a player without a profile whose old eco data was moved: the id their first profile will get, so that what
+     * they are paid until then reaches it. Null for everyone else. Ask after {@link #peekActiveProfileId}.
+     */
+    public @Nullable UUID preparedProfileId(UUID player) {
+        UUID joining = prepared.get(player);
+        if (joining != null) {
+            return joining;
+        }
+        OfflineActive known = offlineActive.get(player);
+        return known == null ? null : known.prepared();
+    }
+
+    /** Called once at startup when eco resolves profiles itself. */
+    public void setTakeOver(@Nullable EcoTakeOver takeOver) {
+        this.takeOver = takeOver;
     }
 
     public @Nullable Profile getActiveProfile(Player player) {
@@ -658,10 +686,16 @@ public final class ProfileManager {
      * refused, since loading on join would hit the same error.
      */
     public boolean preload(UUID uuid) {
+        return preload(uuid, true);
+    }
+
+    // moving: may take its time to move old eco data; on the main thread only what is already moved counts
+    private boolean preload(UUID uuid, boolean moving) {
         try {
             List<Profile> profiles = storage.getProfilesByOwner(uuid);
             UUID active = storedActive(uuid);
             Profile coop = joinedCoop(uuid, active, profiles, storage::findProfile);
+            takeOverEcoData(uuid, active == null && profiles.isEmpty() && coop == null, moving);
             ProfileData data = null;
             Island island = null;
             if (coop != null) {
@@ -677,6 +711,10 @@ public final class ProfileManager {
             if (network != null) {
                 java.util.Set<UUID> ids = new java.util.HashSet<>(storage.getProfileIdsByMember(uuid));
                 profiles.forEach(p -> ids.add(p.id()));
+                UUID waiting = prepared.get(uuid);
+                if (waiting != null) {
+                    ids.add(waiting);
+                }
                 if (!network.refresh(uuid, ids)) {
                     preloaded.remove(uuid);
                     return false;
@@ -700,6 +738,18 @@ public final class ProfileManager {
         return true;
     }
 
+    private void takeOverEcoData(UUID uuid, boolean noProfile, boolean moving) {
+        if (takeOver == null || !moving) {
+            return;
+        }
+        takeOver.beforeLogin(uuid, noProfile && storage.getProfileIdsByMember(uuid).isEmpty(), profile -> {
+            if (noProfile) {
+                prepared.put(uuid, profile);
+                offlineActive.remove(uuid);
+            }
+        });
+    }
+
     private boolean debug() {
         return plugin.conf().getBoolean("settings.debug", false);
     }
@@ -707,6 +757,7 @@ public final class ProfileManager {
     /** Drop a preload for a player who never joined (failed login, kick at the door), and let them go. */
     public void discardPreload(UUID uuid) {
         preloaded.remove(uuid);
+        prepared.remove(uuid);   // stays stored; see peekActiveProfileId
         PlayerSwitches network = plugin.network();
         if (network != null) {
             network.loginEnded(uuid);
@@ -749,7 +800,7 @@ public final class ProfileManager {
         PlayerSwitches.Joined joined = network == null ? PlayerSwitches.Joined.YES : network.joined(uuid);
         if (joined == PlayerSwitches.Joined.READ_AGAIN) {
             preloaded.remove(uuid);
-            joined = preload(uuid) ? PlayerSwitches.Joined.YES : PlayerSwitches.Joined.NO;
+            joined = preload(uuid, false) ? PlayerSwitches.Joined.YES : PlayerSwitches.Joined.NO;
         }
         if (joined == PlayerSwitches.Joined.YES) {
             return true;
@@ -862,15 +913,32 @@ public final class ProfileManager {
     // that, what they carry belongs to the profile they were last on, so a new one starts empty.
     private void startNewProfile(Player player, @Nullable UUID lastActive) {
         UUID uuid = player.getUniqueId();
-        UUID created = createDefaultProfile(player).id();
+        UUID created = createDefaultProfile(player, lastActive == null ? preparedProfile(player) : null).id();
         storage.setActiveProfile(uuid, created);
         activeProfile.put(uuid, created);
+        prepared.remove(uuid);
         if (lastActive != null) {
             state.load(player, created, ProfileData.fresh());
             return;
         }
         state.notes().loaded(uuid, created, Map.of());
         state.save(player, created);
+    }
+
+    // The id under which their old eco data waits for their first profile, or null.
+    private @Nullable UUID preparedProfile(Player player) {
+        if (takeOver == null) {
+            // with the resolver off, copying would write their empty own data over it
+            TakeOver unused = storage instanceof SqlStorage ? storage.findTakeOver(player.getUniqueId()) : null;
+            if (unused != null) {
+                plugin.getLogger().severe("The eco data " + player.getName() + " had before was already moved for their"
+                        + " first profile, which needs profiles.eco-resolver on. They start without it; it stays"
+                        + " stored for profile " + unused.profile() + ".");
+            }
+            return null;
+        }
+        TakeOver moved = storage.findTakeOver(player.getUniqueId());
+        return moved == null ? null : moved.profile();
     }
 
     // Apply preloaded state on the main thread, mirroring the synchronous path; only rare corrections
@@ -919,6 +987,7 @@ public final class ProfileManager {
     }
 
     private void quit(Player player, boolean shuttingDown) {
+        prepared.remove(player.getUniqueId());
         UUID active = null;
         if (!refused.remove(player.getUniqueId())) {
             try {
@@ -1081,8 +1150,8 @@ public final class ProfileManager {
         answers.close();
     }
 
-    private Profile createDefaultProfile(Player player) {
-        Profile profile = buildProfile(player, Gamemode.SOLO, null, List.of());
+    private Profile createDefaultProfile(Player player, @Nullable UUID id) {
+        Profile profile = buildProfile(id != null ? id : UUID.randomUUID(), player, Gamemode.SOLO, null, List.of());
         if (!storage.insertProfile(profile)) {
             // must not become the active one: nothing would lead back to what is saved in it
             throw new com.mystipixel.royalskyblock.data.StorageException("Could not make a profile", null);
@@ -1094,7 +1163,11 @@ public final class ProfileManager {
     }
 
     private Profile buildProfile(Player player, Gamemode gamemode, @Nullable String name, List<Profile> existing) {
-        UUID id = UUID.randomUUID();
+        return buildProfile(UUID.randomUUID(), player, gamemode, name, existing);
+    }
+
+    private Profile buildProfile(UUID id, Player player, Gamemode gamemode, @Nullable String name,
+                                 List<Profile> existing) {
         long now = Instant.now().toEpochMilli();
         String finalName = name != null && !name.isBlank() ? name.trim() : nextFruitName(existing);
         Profile profile = new Profile(id, player.getUniqueId(), finalName, gamemode, now);
@@ -2524,7 +2597,7 @@ public final class ProfileManager {
             }
         }
         int max = plugin.conf().getInt("profiles.max-profiles", 3);
-        return owned.size() < max ? createDefaultProfile(player).id() : owned.get(0).id();
+        return owned.size() < max ? createDefaultProfile(player, null).id() : owned.get(0).id();
     }
 
     private static final int BANK_BUSY_RETRIES = 10;

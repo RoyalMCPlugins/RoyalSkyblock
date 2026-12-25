@@ -31,9 +31,11 @@ class EcoBoundaryTest {
             "gui/GuiManager.java",
             // eco items, profiles and placeholders.
             "hooks/EcoHook.java",
+            "hooks/EcoPlayerValues.java",
             "hooks/EcoProfileBridge.java",
             "hooks/EcoProfileResolver.kt",
             "island/StarterIslandBuilder.java",
+            "network/EcoStore.java",
             // The optional storage.type: eco backend.
             "data/EcoStorage.java",
             // libreforge triggers, conditions, holders and effect chains.
