@@ -282,15 +282,20 @@ without RoyalSkyblock**:
 - islands and everything on them,
 - the inventory, ender chest and XP of every profile except the last one the player was on,
 - the money in the island bank,
-- coins, skills, pets and everything else in the eco plugins, on every profile. They show zero.
+- coins, skills, pets and everything else in the eco plugins, on every profile. They show zero
+  (with `profiles.eco-resolver` off, the values of the profile they last played on).
 
 There is no command that pays this out. A player keeps only the items they carry on the profile they last played on.
 
 Put the jar back and everything is there again. A player's inventory is then replaced by the one from their profile.
 What they carried is put aside first, less what the profile holds anyway, and the console names the player.
-`/is admin items <player>` shows it, and `give` at the end hands it over into the profile they are on. Look before you
-give: an item that only changed in between, such as a worn sword, is in both. This needs the server's player statistics
-(`stats.disable-saving: false` in spigot.yml), and a player who was online at least once since this was added.
+`/is admin items <player>` shows it, and `give` at the end hands it over into the profile they are on.
+
+Look before you give: an item that only changed in between, such as a worn sword, is in both. With several servers, a
+server's own copy of an inventory can be older than the profile, so items can show up that the player has used up since.
+
+It works for players who were online at least once since this was added, and needs the server's player statistics
+(`stats.disable-saving: false` in spigot.yml).
 
 ## Graceful degradation
 

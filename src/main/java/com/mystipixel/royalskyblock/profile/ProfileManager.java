@@ -932,9 +932,10 @@ public final class ProfileManager {
         if (setAside.waiting(player.getUniqueId())) {
             data = data != null ? data : state.savedData(profile, player.getUniqueId());
             setAside.store(player, data);
+            data = data != null ? data : ProfileData.fresh();   // not asked again: from here on nothing may fail
         }
         state.load(player, profile, data);
-        setAside.loaded(player);
+        setAside.loaded(player, !(storage instanceof com.mystipixel.royalskyblock.data.EcoStorage));
     }
 
     // A player who has no profile. Their very first one takes over what they carry, from before this plugin. After

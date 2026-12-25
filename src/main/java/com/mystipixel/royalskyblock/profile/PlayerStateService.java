@@ -319,11 +319,16 @@ public final class PlayerStateService {
                 .toArray();
     }
 
-    /** What they have on them now, as {@link #itemsOf} lists a saved row. The stacks are copies. */
+    /** What loading a profile takes off them, as {@link #itemsOf} lists a saved row. The stacks are copies. */
     List<ItemStack> carried(Player player) {
         List<ItemStack> out = new java.util.ArrayList<>();
-        for (ItemStack[] items : new ItemStack[][]{player.getInventory().getContents(),
-                player.getEnderChest().getContents()}) {
+        ItemStack[] inventory = player.getInventory().getContents().clone();
+        for (int slot : externallyManagedSlots()) {
+            if (slot < inventory.length) {
+                inventory[slot] = null;   // stays where it is
+            }
+        }
+        for (ItemStack[] items : new ItemStack[][]{inventory, player.getEnderChest().getContents()}) {
             for (ItemStack item : items) {
                 if (item != null && !item.getType().isAir() && !keptAcrossProfiles(item)) {
                     out.add(item.clone());

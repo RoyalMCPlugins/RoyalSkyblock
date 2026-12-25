@@ -170,7 +170,7 @@ class NewProfileOnJoinTest {
         when(state.savedData(any(), eq(PLAYER))).thenReturn(null);
         when(state.carried(player)).thenReturn(List.of(bread));
         when(state.leftoverRow(List.of(bread))).thenReturn(row);
-        when(state.rows().saveNow(SetAsideItems.id(PLAYER), PLAYER, row)).thenReturn(stored);
+        when(state.rows().saveNow(SetAsideItems.id(PLAYER, 0), PLAYER, row)).thenReturn(stored);
         when(plugin.messages().raw(any(String.class))).thenReturn("");
 
         profiles.handleJoin(player);

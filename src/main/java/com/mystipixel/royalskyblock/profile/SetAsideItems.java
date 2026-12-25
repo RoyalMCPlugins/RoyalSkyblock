@@ -92,10 +92,17 @@ public final class SetAsideItems {
             return;
         }
         int count = items.size();
-        List<ItemStack> all = new ArrayList<>(stored(uuid));   // from an earlier time
+        items.removeIf(item -> {
+            if (state.leftoverRow(List.of(item)) != null) {
+                return false;
+            }
+            plugin.getLogger().severe(player.getName() + " carried an item that can't be stored, so it is gone: " + item);
+            return true;
+        });
+        Row row = row(uuid);   // may hold some from an earlier time
+        List<ItemStack> all = new ArrayList<>(row.items());
         all.addAll(items);
-        ProfileData row = state.leftoverRow(all);
-        if (row == null || !state.rows().saveNow(id(uuid), uuid, row)) {
+        if (!write(row.id(), uuid, all)) {
             throw new StorageException("What they carried from a time without RoyalSkyblock could not be put aside", null);
         }
         plugin.getLogger().warning(player.getName() + " played here while RoyalSkyblock was not running. " + count
@@ -103,22 +110,46 @@ public final class SetAsideItems {
         plugin.messages().send(player, "profile.items-aside", "count", String.valueOf(count));
     }
 
-    /** Once their profile is loaded. */
-    void loaded(Player player) {
+    /**
+     * Once their profile is loaded.
+     *
+     * @param stored whether what was put aside is on disk by now, and not only in eco's memory
+     */
+    void loaded(Player player, boolean stored) {
         if (away.remove(player.getUniqueId())) {
             note(player);
-            player.saveData();   // or a crash now would bring back both the items and the old note
+            if (stored) {
+                player.saveData();   // or a crash now would bring back both the items and the old note
+            }
         }
     }
 
-    /** What is put aside for them; empty when nothing is. Throws {@link StorageException} when it can't be read. */
+    /** What is put aside for them; empty when nothing is. Throws {@link StorageException} when the store fails. */
     public List<ItemStack> stored(UUID player) {
-        ProfileData row = state.savedData(id(player), player);
-        List<ItemStack> items = row == null ? List.of() : state.itemsOf(row);
-        if (items == null) {
-            throw new StorageException("The items put aside for " + player + " can't be read; they are kept", null);
+        return row(player).items();
+    }
+
+    private record Row(UUID id, List<ItemStack> items) {
+    }
+
+    // the first row that can be read: one that can't is kept as it is, and the next one used
+    private Row row(UUID player) {
+        for (int n = 0; ; n++) {
+            UUID id = id(player, n);
+            ProfileData row = state.savedData(id, player);
+            List<ItemStack> items = row == null ? List.of() : state.itemsOf(row);
+            if (items != null) {
+                return new Row(id, items);
+            }
+            plugin.getLogger().severe("Some items put aside for " + player + " can't be read. They are kept as " + id
+                    + " in the saved profile data.");
         }
-        return items;
+    }
+
+    // an empty list too, rather than deleting the row: this way it is known whether it worked
+    private boolean write(UUID id, UUID player, List<ItemStack> items) {
+        ProfileData row = state.leftoverRow(items);
+        return row != null && state.rows().saveNow(id, player, row);
     }
 
     /** How a hand-over went: {@code problem}, or the stacks given and those still waiting. */
@@ -134,7 +165,8 @@ public final class SetAsideItems {
         }
         UUID uuid = player.getUniqueId();
         UUID active = profiles.loadedActiveProfileId(uuid);
-        List<ItemStack> items = stored(uuid);
+        Row row = row(uuid);
+        List<ItemStack> items = row.items();
         if (active == null || items.isEmpty()) {
             return new Given(null, 0, items.size());
         }
@@ -143,10 +175,9 @@ public final class SetAsideItems {
                 () -> state.save(player, active),
                 rest -> {
                     left[0] = rest.size();
-                    ProfileData row = state.leftoverRow(rest);
-                    return row != null && state.rows().saveNow(id(uuid), uuid, row);
+                    return write(row.id(), uuid, rest);
                 },
-                () -> state.rows().deleteNow(id(uuid), uuid));
+                () -> write(row.id(), uuid, List.of()));
         if (result == CoopItemPayout.Result.ROLLED_BACK) {
             return new Given(new Reason("profile.errors.storage"), 0, items.size());
         }
@@ -154,8 +185,8 @@ public final class SetAsideItems {
     }
 
     // a row like any profile's, under an id no profile has
-    static UUID id(UUID player) {
-        return UUID.nameUUIDFromBytes(("royalskyblock:set-aside:" + player).getBytes(StandardCharsets.UTF_8));
+    static UUID id(UUID player, int n) {
+        return UUID.nameUUIDFromBytes(("royalskyblock:set-aside:" + player + ":" + n).getBytes(StandardCharsets.UTF_8));
     }
 
     /** {@code carried} less {@code held}, counted item by item. {@code carried}'s own stacks are made smaller. */

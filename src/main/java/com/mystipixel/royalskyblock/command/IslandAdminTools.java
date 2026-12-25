@@ -15,6 +15,7 @@ import com.mystipixel.royalskyblock.profile.ProfileManager;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.SetAsideItems;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -279,7 +280,7 @@ final class IslandAdminTools {
                 }
                 return;
             }
-            Player online = target.player().getPlayer();
+            Player online = Bukkit.getPlayer(target.player().getUniqueId());   // they may have relogged since
             if (online == null) {
                 say(sender, "admin.tools.items-offline", "player", target.name());
                 return;
