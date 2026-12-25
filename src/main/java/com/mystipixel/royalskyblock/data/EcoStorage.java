@@ -12,6 +12,8 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.hooks.EcoPlayerValues;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.willfp.eco.core.config.Configs;
 import com.willfp.eco.core.config.interfaces.Config;
@@ -24,6 +26,7 @@ import org.bukkit.NamespacedKey;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashSet;
@@ -77,6 +80,7 @@ public final class EcoStorage implements Storage {
     private final PersistentDataKey<List<String>> ownedKey;     // on rsb-player:<player>
     private final PersistentDataKey<List<String>> memberOfKey;  // on rsb-player:<player>
     private final PersistentDataKey<List<String>> payoutKey;    // on rsb-player:<player>
+    private final PersistentDataKey<Config> takeOverKey;        // on rsb-player:<player>
     private final PersistentDataKey<String> lastResetKey;       // on rsb-player:<player>, epoch millis
     private final PersistentDataKey<String> paidLevelKey;       // on rsb-player:<player>
     private final PersistentDataKey<List<String>> forfeitKey;   // on the server profile, as is the next
@@ -107,6 +111,7 @@ public final class EcoStorage implements Storage {
         this.ownedKey = stringList("owned_profiles");
         this.memberOfKey = stringList("member_profiles");
         this.payoutKey = stringList("coop_payouts");
+        this.takeOverKey = config("eco_take_over");
         this.lastResetKey = string("last_island_reset");
         this.paidLevelKey = string("paid_island_level");
         this.forfeitKey = stringList("coop_forfeits");
@@ -571,6 +576,71 @@ public final class EcoStorage implements Storage {
     public void setActiveProfile(UUID player, UUID profileId) {
         write(derived("rsb-player", player.toString()), activeProfileKey,
                 profileId == null ? "" : profileId.toString());
+    }
+
+    @Override
+    public @Nullable TakeOver findTakeOver(UUID player) {
+        Config row;
+        try {
+            // asks the database: a failed read through the profile would look like a player nothing was moved for
+            row = (Config) values().read(derived("rsb-player", player.toString()), List.of(takeOverKey))
+                    .get(takeOverKey);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            throw new StorageException("Could not load what the first profile of " + player + " took over", e);
+        }
+        return present(row) ? TakeOver.read(player, UUID.fromString(row.getString("profile")), row.getString("server"),
+                row.getString("moved"), row.getString("plugins"), row.getBool("done")) : null;
+    }
+
+    @Override
+    public TakeOver addTakeOver(TakeOver takeOver) {
+        TakeOver known = findTakeOver(takeOver.player());
+        if (known != null) {
+            return known;
+        }
+        storeTakeOver(takeOver);
+        return takeOver;
+    }
+
+    @Override
+    public void finishTakeOver(UUID player) {
+        TakeOver known = findTakeOver(player);
+        if (known != null) {
+            storeTakeOver(new TakeOver(player, known.profile(), known.server(), known.moved(), known.plugins(), true));
+        }
+    }
+
+    private void storeTakeOver(TakeOver takeOver) {
+        Config row = Configs.empty();
+        row.set("v", SCHEMA);
+        row.set("profile", takeOver.profile().toString());
+        row.set("server", takeOver.server());
+        row.set("moved", takeOver.movedText());
+        row.set("plugins", takeOver.pluginsText());
+        row.set("done", takeOver.done());
+        UUID id = derived("rsb-player", takeOver.player().toString());
+        write(id, takeOverKey, row);
+        try {
+            if (!values().settle(id, Duration.ofSeconds(10))) {
+                throw new StorageException("eco did not write it in time", null);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new StorageException("Could not store what the first profile of " + takeOver.player()
+                    + " takes over", e);
+        }
+        if (!takeOver.equals(findTakeOver(takeOver.player()))) {
+            throw new StorageException("What the first profile of " + takeOver.player() + " takes over did not read"
+                    + " back as it was written", null);
+        }
+    }
+
+    // only there on an eco that EcoTakeOver works with too
+    private EcoPlayerValues values() {
+        EcoPlayerValues values = EcoPlayerValues.of(Bukkit.getPluginManager().getPlugin("eco"));
+        if (values == null) {
+            throw new StorageException("This eco can't be asked what is stored", null);
+        }
+        return values;
     }
 
     @Override

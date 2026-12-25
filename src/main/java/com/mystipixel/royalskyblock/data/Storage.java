@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.jetbrains.annotations.Nullable;
 
@@ -129,6 +130,21 @@ public interface Storage {
     @Nullable UUID getActiveProfile(UUID player);
 
     void setActiveProfile(UUID player, UUID profileId);
+
+    /**
+     * What the player's first profile took over from their old eco data, or null if nothing was moved. Throws
+     * {@link StorageException} when the store can't answer.
+     */
+    @Nullable TakeOver findTakeOver(UUID player);
+
+    /**
+     * Stores it unless the player already has one, and returns the one that counts. Not before it is safely
+     * stored: throws {@link StorageException} otherwise.
+     */
+    TakeOver addTakeOver(TakeOver takeOver);
+
+    /** The player's own values are empty now too. Throws {@link StorageException} when that can't be stored. */
+    void finishTakeOver(UUID player);
 
     /** The highest island level this player was ever paid for on any profile ({@code rewards-per: player}). */
     int getPaidLevel(UUID player);

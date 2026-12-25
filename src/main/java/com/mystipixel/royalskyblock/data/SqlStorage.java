@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
@@ -52,7 +53,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 8;
+    static final int SCHEMA_VERSION = 9;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -174,6 +175,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 8) {
                 createNetworkTables(c);
+            }
+            if (from < 9) {
+                createTakeOverTable(c);
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -341,6 +345,18 @@ public final class SqlStorage implements Storage {
                     + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
         }
         createIndexIfMissing(c, "idx_coop_history_profile", "coop_history", "profile_id, id");
+    }
+
+    // see TakeOver
+    private void createTakeOverTable(Connection c) throws SQLException {
+        String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String text = mysql() ? "MEDIUMTEXT" : "TEXT";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS eco_take_overs (player_uuid " + id + " PRIMARY KEY, profile_id "
+                    + id + ", server_id " + (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL, moved " + text
+                    + ", plugins " + text + ", done " + (mysql() ? "INT" : "INTEGER") + " NOT NULL DEFAULT 0"
+                    + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
+        }
     }
 
     // see PlayerSessions; the invites are used without a proxy too
@@ -1201,6 +1217,59 @@ public final class SqlStorage implements Storage {
             writeActiveProfile(c, tx.dialect(), player, profileId);
         } catch (SQLException e) {
             logger.severe("Could not set active profile for " + player + ": " + e.getMessage());
+        }
+    }
+
+    @Override
+    public @Nullable TakeOver findTakeOver(UUID player) {
+        try (Connection c = dataSource.getConnection()) {
+            return findTakeOver(c, player);
+        } catch (SQLException e) {
+            throw new StorageException("Could not load what the first profile of " + player + " took over", e);
+        }
+    }
+
+    private static @Nullable TakeOver findTakeOver(Connection c, UUID player) throws SQLException {
+        try (PreparedStatement st = c.prepareStatement(
+                "SELECT profile_id, server_id, moved, plugins, done FROM eco_take_overs WHERE player_uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? TakeOver.read(player, UUID.fromString(rs.getString("profile_id")),
+                        rs.getString("server_id"), rs.getString("moved"), rs.getString("plugins"),
+                        rs.getInt("done") != 0) : null;
+            }
+        }
+    }
+
+    @Override
+    public TakeOver addTakeOver(TakeOver takeOver) {
+        String sql = (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE") + " INTO eco_take_overs"
+                + " (player_uuid, profile_id, server_id, moved, plugins, done, created_at) VALUES (?,?,?,?,?,?,?)";
+        try (Connection c = dataSource.getConnection()) {
+            try (PreparedStatement st = c.prepareStatement(sql)) {
+                bind(st, takeOver.player(), takeOver.profile(), takeOver.server(), takeOver.movedText(),
+                        takeOver.pluginsText(), takeOver.done() ? 1L : 0L, System.currentTimeMillis());
+                st.executeUpdate();
+            }
+            TakeOver stored = findTakeOver(c, takeOver.player());
+            if (stored == null || stored.profile().equals(takeOver.profile()) && !stored.equals(takeOver)) {
+                throw new SQLException("it did not read back as it was written");
+            }
+            return stored;
+        } catch (SQLException e) {
+            throw new StorageException("Could not store what the first profile of " + takeOver.player()
+                    + " takes over", e);
+        }
+    }
+
+    @Override
+    public void finishTakeOver(UUID player) {
+        try (Connection c = dataSource.getConnection();
+             PreparedStatement st = c.prepareStatement("UPDATE eco_take_overs SET done = 1 WHERE player_uuid = ?")) {
+            st.setString(1, player.toString());
+            st.executeUpdate();
+        } catch (SQLException e) {
+            throw new StorageException("Could not finish what the first profile of " + player + " took over", e);
         }
     }
 

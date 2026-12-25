@@ -248,6 +248,16 @@ profiles:
   # on each switch. Needs an eco that supports it; otherwise copying continues. Safe to leave on.
   eco-resolver: true
 
+  # What players already have in eco when they get their very first profile (EcoBits coins, skills, pets,
+  # jobs ...) moves to that profile, once, while they log in. Without this they would start at zero.
+  # Only with eco-resolver.
+  #   auto  - yes, unless eco keeps its data in a shared database (data-handler mysql, mongodb ...), where a
+  #           server without RoyalSkyblock may be using the same coins
+  #   true  - yes, also with a shared database. Only if no server without RoyalSkyblock uses it, and set
+  #           it before players join
+  #   false - no: everyone starts from zero and the old data stays stored
+  take-over-eco-data: auto
+
 # Coop (shared-island profiles)
 coop:
   # Max members on a Coop profile, including the owner.
