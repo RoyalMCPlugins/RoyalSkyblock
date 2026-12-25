@@ -2046,11 +2046,14 @@ public final class ProfileManager {
         forgetProfiles(next.uuid());
         forgetProfiles(previous.uuid());
         // upgrade and perk grants were made to the old owner by name; give the new owner the same
-        Island island = plugin.islands().getIslandByProfile(coop.id());
-        if (island != null) {
-            plugin.upgrades().replayUnlockCommands(island);
-            plugin.perks().replayUnlockCommands(island);
-        }
+        // next tick: Paper would hold them back until a running /is transfer is over
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            Island island = plugin.islands().getIslandByProfile(coop.id());
+            if (island != null && next.uuid().equals(coop.owner())) {
+                plugin.upgrades().replayUnlockCommands(island);
+                plugin.perks().replayUnlockCommands(island);
+            }
+        });
         return true;
     }
 

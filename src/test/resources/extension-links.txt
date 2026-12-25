@@ -72,6 +72,7 @@ libreforge/RoyalHolderKt compileRoyalHolder (Lcom/willfp/eco/core/EcoPlugin;Lorg
 libreforge/RoyalHolders refresh (Lorg/bukkit/entity/Player;)V
 libreforge/RoyalTrigger <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 libreforge/RoyalTrigger fire (Lorg/bukkit/entity/Player;Lorg/bukkit/Location;Ljava/lang/String;D)V
+listener/CommandGateListener refuse (Lcom/mystipixel/royalskyblock/RoyalSkyblockPlugin;Lorg/bukkit/entity/Player;Ljava/lang/String;)Z
 profile/Gamemode IRONMAN Lcom/mystipixel/royalskyblock/profile/Gamemode;
 profile/Gamemode key ()Ljava/lang/String;
 profile/Profile createdAt ()J
