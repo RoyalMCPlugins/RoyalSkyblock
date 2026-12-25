@@ -952,6 +952,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     /** Players changing between the servers of a network; null unless network.enabled is on and possible here. */
     fun network(): PlayerSwitches? = playerSwitches
 
+    /** eco loads extensions before the plugin is enabled. */
+    fun hasExtension(name: String): Boolean = extensionLoader.loadedExtensions.any { it.name == name }
+
     /** Sends players after islands open on another server; null when [network] is. */
     fun travel(): IslandTravel? = islandTravel
 

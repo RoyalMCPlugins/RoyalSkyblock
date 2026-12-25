@@ -1359,7 +1359,7 @@ public final class ProfileManager {
         UUID uuid = player.getUniqueId();
         UUID active = loadedActiveProfileId(uuid);
         if (player.isDead()) {
-            return new Reason("profile.errors.dead");
+            return new Reason("network.dead");
         }
         if (active == null || readingNext.contains(uuid)) {
             return new Reason("profile.errors.switching");

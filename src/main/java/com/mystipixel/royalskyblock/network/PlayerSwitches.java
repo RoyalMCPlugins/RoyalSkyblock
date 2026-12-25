@@ -166,6 +166,9 @@ public final class PlayerSwitches {
         } else if (!eco.shared()) {
             missing.add("eco's data-handler has to be a database all servers share, not sqlite");
         }
+        if (plugin.hasExtension("RoyalGarden")) {
+            missing.add("RoyalGarden can't be shared between servers yet, so it has to be taken out of all of them");
+        }
         if (!missing.isEmpty()) {
             plugin.getLogger().severe("network.enabled is on, but players can't change server safely with this setup,"
                     + " so it stays off here: " + String.join("; ", missing) + ".");
