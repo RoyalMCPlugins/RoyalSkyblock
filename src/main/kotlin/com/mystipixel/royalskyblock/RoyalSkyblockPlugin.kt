@@ -469,11 +469,10 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             val period = SqlStorage.HANDOFF_STALE.toMillis() / 4 / 50
             server.scheduler.runTaskTimer(this, Runnable { submitHeartbeat() }, period, period)
         }
-        islandTravel?.reset()
         playerSwitches?.let { switches ->
             server.scheduler.runTaskTimer(this, Runnable { switches.tick() }, 1L, 1L)
             // coop invites sent on another server
-            server.scheduler.runTaskTimer(this, Runnable { profileManager?.announceInvites(null) }, 40L, 40L)
+            server.scheduler.runTaskTimer(this, Runnable { profileManager?.announceInvites() }, 40L, 40L)
         }
         // pick up island and profile changes made by other servers on a shared database
         islandManager?.startVersionPoll(100L)
@@ -544,7 +543,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         executor.submit("heartbeat", Runnable {
             try {
                 sql.handoff().heartbeat()
-                if (leftoverPasses > 0) {
+                // PlayerSwitches refreshes its players itself, so this could free some who are on here
+                if (leftoverPasses > 0 && playerSwitches == null) {
                     // straight after the refresh above, so no player who is on here now can be freed
                     leftoverPasses--
                     releaseLeftPlayers(sql)

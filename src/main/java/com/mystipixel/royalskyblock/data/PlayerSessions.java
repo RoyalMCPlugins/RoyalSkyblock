@@ -60,7 +60,7 @@ public final class PlayerSessions {
     public record Arrival(boolean home, @Nullable UUID profile, String name) {
     }
 
-    private record Row(String server, boolean active, long epoch, boolean stale) {
+    private record Row(String server, String run, boolean active, long epoch, long age) {
         boolean heldBy(String id, long atEpoch) {
             return active && server.equals(id) && epoch == atEpoch;
         }
@@ -69,6 +69,8 @@ public final class PlayerSessions {
     private final TxRunner db;
     private final String serverId;
     private final Duration staleAfter;
+    // tells this server from an earlier run of it, and from another one given the same id by mistake
+    private final String run = UUID.randomUUID().toString();
 
     public PlayerSessions(TxRunner db, String serverId, Duration staleAfter) {
         this.db = db;
@@ -83,13 +85,13 @@ public final class PlayerSessions {
     // waits for a running takeover or save of the same player; every transaction here starts with this
     private @Nullable Row lock(Tx tx, UUID player) throws SQLException {
         String now = db.dialect().nowMillis();
-        String sql = "SELECT server_id, state, epoch, " + now + " - updated_at FROM " + TABLE + " WHERE uuid = ?"
+        String sql = "SELECT server_id, run_id, state, epoch, " + now + " - updated_at FROM " + TABLE + " WHERE uuid = ?"
                 + (db.dialect() == Dialect.MYSQL ? " FOR UPDATE" : "");
         try (PreparedStatement st = tx.connection().prepareStatement(sql)) {
             st.setString(1, player.toString());
             try (ResultSet row = st.executeQuery()) {
-                return row.next() ? new Row(row.getString(1), "ACTIVE".equals(row.getString(2)), row.getLong(3),
-                        row.getLong(4) > staleAfter.toMillis()) : null;
+                return row.next() ? new Row(row.getString(1), row.getString(2), "ACTIVE".equals(row.getString(3)),
+                        row.getLong(4), row.getLong(5)) : null;
             }
         }
     }
@@ -117,14 +119,17 @@ public final class PlayerSessions {
             if (row == null) {
                 throw new SQLException("no session row for " + player);
             }
-            boolean ours = row.active() && row.server().equals(serverId);
-            if (row.active() && !ours && !row.stale()) {
+            boolean here = row.server().equals(serverId);
+            boolean ours = row.active() && here && run.equals(row.run());
+            // left by this server when it crashed: nobody refreshes it, so half the time is enough to be sure
+            long stale = here ? staleAfter.toMillis() / 2 : staleAfter.toMillis();
+            if (row.active() && !ours && row.age() <= stale) {
                 return new Claim(false, false, 0, row.server());
             }
             // the same session when it is ours already: a relog here, whose last save must still land
             long epoch = ours ? row.epoch() : row.epoch() + 1;
-            update(tx.connection(), "UPDATE " + TABLE + " SET server_id = ?, state = 'ACTIVE', epoch = ?, updated_at = "
-                    + now + " WHERE uuid = ?", serverId, epoch, player);
+            update(tx.connection(), "UPDATE " + TABLE + " SET server_id = ?, run_id = ?, state = 'ACTIVE', epoch = ?, updated_at = "
+                    + now + " WHERE uuid = ?", serverId, run, epoch, player);
             update(tx.connection(), "DELETE FROM " + REQUESTS + " WHERE uuid = ? AND server_id = ?", player, serverId);
             return new Claim(true, !ours, epoch, null);
         });
@@ -251,6 +256,22 @@ public final class PlayerSessions {
             }
         }
         return lost;
+    }
+
+    /** Every session the database says this run of the server has. */
+    public Map<UUID, Long> held() throws SQLException {
+        Map<UUID, Long> out = new java.util.HashMap<>();
+        try (Connection c = db.dataSource().getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT uuid, epoch FROM " + TABLE + " WHERE server_id = ? AND run_id = ? AND state = 'ACTIVE'")) {
+            st.setString(1, serverId);
+            st.setString(2, run);
+            try (ResultSet row = st.executeQuery()) {
+                while (row.next()) {
+                    out.put(UUID.fromString(row.getString(1)), row.getLong(2));
+                }
+            }
+        }
+        return out;
     }
 
     /** Asks the server that has the player to let them go to this one. */

@@ -690,6 +690,10 @@ public final class ProfileManager {
             return false;
         } catch (Exception e) {
             preloaded.remove(uuid);
+            if (plugin.network() != null) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, "Refusing login for " + uuid, e);
+                return false;
+            }
             plugin.getLogger().warning("Profile preload failed for " + uuid
                     + "; falling back to loading on join: " + e.getMessage());
         }
@@ -937,9 +941,10 @@ public final class ProfileManager {
         }
         saveAnswers.answerWith(player.getUniqueId(), saved);
         // behind whatever is still queued: a switch just before may not have written the profile it left yet
-        state.rows().forgetQueued(player.getUniqueId());
+        state.rows().forgetQueued(player.getUniqueId(), network != null);
         state.notes().forget(player.getUniqueId());
         saveRequests.forget(player.getUniqueId());
+        toldInvite.remove(player.getUniqueId());
         toldRemoved.remove(player.getUniqueId());
         toldWaiting.remove(player.getUniqueId());
         activeProfile.remove(player.getUniqueId());
@@ -1379,12 +1384,29 @@ public final class ProfileManager {
      * @param written whether it reached the database
      */
     public @Nullable ProfileData takeAll(Player player, UUID profile, CompletableFuture<Boolean> written) {
+        closeView(player);   // again: the crafting grid can be filled without opening anything
+        if (!player.isOnline()) {
+            return null;
+        }
         ProfileData data = state.lastState(player, profile, written);
         if (data != null) {
             saveAnswers.answerWith(player.getUniqueId(), written);
             state.empty(player);
         }
         return data;
+    }
+
+    /**
+     * Writes the player's rows whose write failed before; the next server must not read the old ones. False when that
+     * fails again. Off the main thread.
+     */
+    public boolean writeFailedSaves(UUID player) {
+        return state.rows().writeFailed(player);
+    }
+
+    /** Drops them, once the player had a session elsewhere. */
+    public void forgetFailedSaves(UUID player) {
+        state.rows().dropFailed(player);
     }
 
     /** They stay here after all: what {@link #takeAll} took is theirs again. */
@@ -1740,13 +1762,56 @@ public final class ProfileManager {
         }
     }
 
-    /** Invite a player to the inviter's active Coop profile. Returns why not, or null on success. */
-    public @Nullable Reason invite(Player inviter, Player target) {
+    /**
+     * Invite a player to the inviter's active Coop profile, and tell them if they are here. Completes on the main
+     * thread with why not, or null on success.
+     */
+    public CompletableFuture<@Nullable Reason> invite(Player inviter, Player target) {
         return invite(inviter, target.getUniqueId(), target.getName());
     }
 
     /** As {@link #invite(Player, Player)}, for a player who may be on another server. */
-    public @Nullable Reason invite(Player inviter, UUID target, String name) {
+    public CompletableFuture<@Nullable Reason> invite(Player inviter, UUID target, String name) {
+        Reason refused = refuseInvite(inviter, target, name);
+        UUID coop = getActiveProfileId(inviter.getUniqueId());
+        if (refused != null || coop == null) {
+            return CompletableFuture.completedFuture(refused);
+        }
+        UUID by = inviter.getUniqueId();
+        String byName = inviter.getName();
+        java.time.Duration valid = java.time.Duration.ofSeconds(
+                plugin.conf().getLong("coop.invite-timeout-seconds", 60));
+        return inviteStep(() -> {
+            invites.put(target, coop, by, byName, valid);
+            return true;
+        }).handle((stored, error) -> {
+            if (error != null) {
+                return new Reason("profile.errors.storage");
+            }
+            invitesChanged++;
+            Player here = Bukkit.getPlayer(target);
+            if (here != null) {
+                plugin.messages().sendInvite(here, byName);
+                toldInvite.put(target, TOLD_AT_ONCE);
+            }
+            return null;
+        });
+    }
+
+    // on the database thread; completes on the main thread, an error logged
+    private <T> CompletableFuture<T> inviteStep(java.util.concurrent.Callable<T> step) {
+        DbExecutor db = plugin.db();
+        if (db == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("shutting down"));
+        }
+        return db.submit("coop invite", step).whenCompleteAsync((ok, error) -> {
+            if (error != null) {
+                plugin.getLogger().severe("A coop invite failed: " + error.getMessage());
+            }
+        }, db.mainThread());
+    }
+
+    private @Nullable Reason refuseInvite(Player inviter, UUID target, String name) {
         Profile active = getActiveProfile(inviter);
         if (active == null) {
             return new Reason("coop.errors.no-profile");
@@ -1770,18 +1835,6 @@ public final class ProfileManager {
         if (active.memberCount() >= max) {
             return new Reason("coop.errors.full", "max", String.valueOf(max));
         }
-        try {
-            invites.put(target, active.id(), inviter.getUniqueId(), inviter.getName(),
-                    java.time.Duration.ofSeconds(plugin.conf().getLong("coop.invite-timeout-seconds", 60)));
-            Player here = Bukkit.getPlayer(target);
-            if (here != null) {
-                plugin.messages().sendInvite(here, inviter.getName());
-                toldInvite.put(target, TOLD_AT_ONCE);
-            }
-        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
-            plugin.getLogger().severe(e.getMessage());
-            return new Reason("profile.errors.storage");
-        }
         return null;
     }
 
@@ -1789,29 +1842,32 @@ public final class ProfileManager {
     private final Map<UUID, Long> toldInvite = new java.util.HashMap<>();
     // told by the server they were invited on, before the invite was read back
     private static final long TOLD_AT_ONCE = -1;
+    // raised with every invite sent or used here; a list read before that is out of date
+    private long invitesChanged;
 
-    /**
-     * Tells players here about invites from before they came, or sent on another server. {@code joined} limits it
-     * to that player and tells them again. Main thread.
-     */
-    public void announceInvites(@Nullable Player joined) {
+    /** Tells players here about invites from before they came, or sent on another server. Main thread. */
+    public void announceInvites() {
         DbExecutor db = plugin.db();
         if (db == null || !storage.keepsInvites()) {
             return;
         }
+        long before = invitesChanged;
         db.submit("read coop invites", invites::stored).whenCompleteAsync((open, error) -> {
             if (error != null) {
                 return;                          // an outage is reported where something depends on it
             }
+            if (before != invitesChanged) {
+                announceInvites();
+                return;
+            }
             toldInvite.values().removeIf(until -> until != TOLD_AT_ONCE && open.stream().noneMatch(invite -> invite.expiresAt() == until));
             for (CoopInvite invite : open) {
                 Player player = Bukkit.getPlayer(invite.player());
-                if (player == null || joined != null && player != joined
-                        || loadedActiveProfileId(invite.player()) == null) {
+                if (player == null || loadedActiveProfileId(invite.player()) == null) {
                     continue;
                 }
                 Long told = toldInvite.put(invite.player(), invite.expiresAt());
-                if (joined != null || told == null || told != TOLD_AT_ONCE && told != invite.expiresAt()) {
+                if (told == null || told != TOLD_AT_ONCE && told != invite.expiresAt()) {
                     plugin.messages().sendInvite(player, invite.inviterName());
                 }
             }
@@ -1829,15 +1885,28 @@ public final class ProfileManager {
     }
 
     /** Accept a pending coop invite. Re-checks the member cap at accept time (it may have filled since). */
-    public AcceptResult acceptInvite(Player target) {
-        CoopInvite invite;
-        try {
-            toldInvite.remove(target.getUniqueId());
-            invite = invites.take(target.getUniqueId());
-        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
-            plugin.getLogger().severe(e.getMessage());
-            return new AcceptResult(null, "none");
-        }
+    public CompletableFuture<AcceptResult> acceptInvite(Player target) {
+        return takeInvite(target).handle((invite, error) -> {
+            if (error != null) {
+                return new AcceptResult(null, "storage");
+            }
+            // gone, or being moved to another server
+            return stillHere(target) && loadedActiveProfileId(target.getUniqueId()) != null
+                    ? join(target, invite) : new AcceptResult(null, "none");
+        });
+    }
+
+    private CompletableFuture<@Nullable CoopInvite> takeInvite(Player target) {
+        UUID uuid = target.getUniqueId();
+        return inviteStep(() -> invites.take(uuid)).whenComplete((invite, error) -> {
+            if (error == null) {
+                invitesChanged++;
+                toldInvite.remove(uuid);
+            }
+        });
+    }
+
+    private AcceptResult join(Player target, @Nullable CoopInvite invite) {
         if (invite == null) {
             return new AcceptResult(null, "none");
         }
@@ -1915,14 +1984,9 @@ public final class ProfileManager {
         }
     }
 
-    public boolean denyInvite(Player target) {
-        try {
-            toldInvite.remove(target.getUniqueId());
-            return invites.take(target.getUniqueId()) != null;
-        } catch (com.mystipixel.royalskyblock.data.StorageException e) {
-            plugin.getLogger().severe(e.getMessage());
-            return false;
-        }
+    /** Whether there was an invite to deny. */
+    public CompletableFuture<Boolean> denyInvite(Player target) {
+        return takeInvite(target).thenApply(java.util.Objects::nonNull);
     }
 
     /** The coop rules as configured right now. */
@@ -2642,11 +2706,7 @@ public final class ProfileManager {
         }
         List<org.bukkit.inventory.ItemStack> rest = new java.util.ArrayList<>();
         CoopItemPayout.Result result = CoopItemPayout.deliver(items, pockets(player),
-                () -> {
-                    if (current != null) {
-                        state.save(player, current);
-                    }
-                },
+                () -> current == null || state.save(player, current),
                 left -> {
                     rest.addAll(left);
                     ProfileData leftover = state.leftoverRow(left);

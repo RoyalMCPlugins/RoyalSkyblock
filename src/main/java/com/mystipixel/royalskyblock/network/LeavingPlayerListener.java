@@ -1,5 +1,8 @@
 package com.mystipixel.royalskyblock.network;
 
+import com.destroystokyo.paper.event.player.PlayerLaunchProjectileEvent;
+import com.destroystokyo.paper.event.player.PlayerPickupExperienceEvent;
+import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent;
 import com.destroystokyo.paper.event.server.ServerTickStartEvent;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.HumanEntity;
@@ -10,12 +13,15 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockDispenseArmorEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.SignChangeEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
@@ -32,8 +38,10 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
-import org.bukkit.event.player.PlayerExpChangeEvent;
+import org.bukkit.event.player.PlayerPickupArrowEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * A player who is on their way to another server can't do anything here, and nothing happens to them: what they
@@ -52,7 +60,7 @@ public final class LeavingPlayerListener implements Listener {
         switches.kickWhenCutOff();
     }
 
-    private void stop(Entity who, Cancellable event) {
+    private void stop(@Nullable Entity who, Cancellable event) {
         if (who instanceof Player player && switches.leaving(player.getUniqueId())) {
             event.setCancelled(true);
         }
@@ -141,10 +149,43 @@ public final class LeavingPlayerListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
-    public void onExp(PlayerExpChangeEvent event) {
-        if (switches.leaving(event.getPlayer().getUniqueId())) {
-            event.setAmount(0);
-        }
+    public void onExp(PlayerPickupExperienceEvent event) {
+        stop(event.getPlayer(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onRecipe(PlayerRecipeBookClickEvent event) {
+        stop(event.getPlayer(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onLaunch(PlayerLaunchProjectileEvent event) {
+        stop(event.getPlayer(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPickupArrow(PlayerPickupArrowEvent event) {
+        stop(event.getPlayer(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDispenseArmor(BlockDispenseArmorEvent event) {
+        stop(event.getTargetEntity(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onBreakHanging(HangingBreakByEntityEvent event) {
+        stop(event.getRemover(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onDamageVehicle(VehicleDamageEvent event) {
+        stop(event.getAttacker(), event);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onSign(SignChangeEvent event) {
+        stop(event.getPlayer(), event);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)

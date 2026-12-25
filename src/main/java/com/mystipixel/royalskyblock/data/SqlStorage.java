@@ -350,6 +350,7 @@ public final class SqlStorage implements Storage {
         String text = mysql() ? "VARCHAR(255)" : "TEXT";
         String time = mysql() ? "BIGINT" : "INTEGER";
         addColumnIfMissing(c, PlayerSessions.TABLE, "epoch", time + " NOT NULL DEFAULT 0");
+        addColumnIfMissing(c, PlayerSessions.TABLE, "run_id", id);
         try (Statement s = c.createStatement()) {
             s.executeUpdate("CREATE TABLE IF NOT EXISTS " + PlayerSessions.REQUESTS + " (uuid " + id + " NOT NULL, server_id "
                     + server + " NOT NULL, state " + server + " NOT NULL, reason " + text + ", expires_at " + time
@@ -1621,8 +1622,8 @@ public final class SqlStorage implements Storage {
         try {
             tx.inTransaction(t -> {
                 try (PreparedStatement st = t.connection().prepareStatement(
-                        "DELETE FROM coop_invites WHERE player_uuid = ? OR expires_at < " + tx.dialect().nowMillis())) {
-                    st.setString(1, invite.player().toString());
+                        "DELETE FROM coop_invites WHERE player_uuid = ?")) {
+                    bind(st, invite.player());
                     st.executeUpdate();
                 }
                 try (PreparedStatement st = t.connection().prepareStatement("INSERT INTO coop_invites (player_uuid,"

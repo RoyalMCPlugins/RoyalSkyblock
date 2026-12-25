@@ -55,7 +55,9 @@ public final class PlayerSwitches {
     // a login that got the player but never brought them in may be passed on after this
     private static final Duration LOGIN_IDLE = Duration.ofSeconds(15);
     // eco's own database may be down: after this the player is let go without it
-    private static final Duration QUIT_ECO_WAIT = Duration.ofSeconds(10);
+    private static final Duration QUIT_ECO_WAIT = Duration.ofMinutes(2);
+    // likewise for a save the database refuses although it answers
+    private static final Duration SAVE_RETRIES = Duration.ofMinutes(10);
     private static final Duration UNCLAIMED = Duration.ofSeconds(3);
     private static final Duration STILL_HERE = Duration.ofSeconds(30);
 
@@ -73,7 +75,7 @@ public final class PlayerSwitches {
         final UUID profile;
         final long epoch;
         final long since = System.nanoTime();
-        Stage stage = Stage.FROZEN;
+        volatile Stage stage = Stage.FROZEN;
         ProfileData data;
         // for whoever waits for a save of what was taken
         final CompletableFuture<Boolean> written = new CompletableFuture<>();
@@ -89,7 +91,8 @@ public final class PlayerSwitches {
         }
     }
 
-    private record Login(long epoch, long since) {
+    /** @param quits see {@link #quits} */
+    private record Login(long epoch, long since, long quits) {
     }
 
     // an ended session whose last save (null: none) has not reached the database yet
@@ -115,6 +118,11 @@ public final class PlayerSwitches {
     private final ScheduledExecutorService worker;
     private final Object[] locks = new Object[64];
 
+    // counts who quit, per lock: a login that began before the player's old connection ended read too early
+    private final java.util.concurrent.atomic.AtomicLongArray quits =
+            new java.util.concurrent.atomic.AtomicLongArray(locks.length);
+    // sessions the database says are here and nobody knows of: the answer to their claim got lost
+    private Set<UUID> strays = Set.of();
     private final Map<UUID, Login> logins = new ConcurrentHashMap<>();
     private final Map<UUID, Long> online = new ConcurrentHashMap<>();
     private final Map<UUID, Unsaved> unsaved = new ConcurrentHashMap<>();
@@ -168,6 +176,10 @@ public final class PlayerSwitches {
 
     public void start() {
         lastBeat = System.nanoTime();
+        // after a plugin reload: their sessions ended with it, and what they do since can't be saved
+        for (Player player : List.copyOf(Bukkit.getOnlinePlayers())) {
+            kick(player.getUniqueId(), "network.session-lost");
+        }
         worker.scheduleWithFixedDelay(this::pollRequests, REQUEST_POLL_MILLIS, REQUEST_POLL_MILLIS, TimeUnit.MILLISECONDS);
         worker.scheduleWithFixedDelay(this::beat, 0, HEARTBEAT.toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -176,8 +188,12 @@ public final class PlayerSwitches {
         return sessions;
     }
 
+    private int stripe(UUID player) {
+        return Math.floorMod(player.hashCode(), locks.length);
+    }
+
     private Object lock(UUID player) {
-        return locks[Math.floorMod(player.hashCode(), locks.length)];
+        return locks[stripe(player)];
     }
 
     private static boolean passed(long since, Duration time) {
@@ -196,7 +212,7 @@ public final class PlayerSwitches {
      */
     public @Nullable String login(UUID player) {
         long start = System.nanoTime();
-        if (passed(lastBeat, CUT_OFF)) {
+        if (closing || passed(lastBeat, CUT_OFF)) {
             return host.text(new Reason("profile.load-failed"));   // see kickWhenCutOff
         }
         boolean asked = false;
@@ -243,7 +259,9 @@ public final class PlayerSwitches {
 
     private PlayerSessions.Claim claim(UUID player) throws SQLException {
         synchronized (lock(player)) {
+            long quitsBefore = quits.get(stripe(player));
             Unsaved last = unsaved.get(player);
+            boolean known = last != null || online.containsKey(player);
             if (last != null) {
                 // straight back here: written now, and the session goes on instead of ending
                 boolean saved = last.data == null || sessions.save(player, last.epoch, last.profile, last.data);
@@ -251,10 +269,10 @@ public final class PlayerSwitches {
             }
             PlayerSessions.Claim claim = sessions.claim(player);
             if (claim.granted()) {
-                if (claim.fresh()) {
+                if (claim.fresh() || !known) {
                     outdated.add(player);
                 }
-                logins.put(player, new Login(claim.epoch(), System.nanoTime()));
+                logins.put(player, new Login(claim.epoch(), System.nanoTime(), quitsBefore));
             }
             return claim;
         }
@@ -268,6 +286,7 @@ public final class PlayerSwitches {
         if (!outdated.contains(player)) {
             return true;
         }
+        host.profiles().forgetFailedSaves(player);
         try {
             for (UUID profile : profiles) {
                 // something paid to them here while they were away is written first
@@ -297,7 +316,7 @@ public final class PlayerSwitches {
     /** The player who logged in is in the world. Main thread. */
     public Joined joined(UUID player) {
         Login login = logins.remove(player);
-        if (login != null) {
+        if (login != null && login.quits() == quits.get(stripe(player))) {
             online.put(player, login.epoch());
             return Joined.YES;
         }
@@ -376,6 +395,7 @@ public final class PlayerSwitches {
             held.putAll(online);
             Set<UUID> lost = sessions.heartbeat(held);
             lastBeat = at;
+            releaseStrays();
             unsaved.forEach(this::finishLater);
             for (UUID player : lost) {
                 Long epoch = held.get(player);
@@ -395,6 +415,28 @@ public final class PlayerSwitches {
         } catch (RuntimeException e) {
             host.logger().log(Level.SEVERE, "The network heartbeat failed", e);
         }
+    }
+
+    private void releaseStrays() throws SQLException {
+        Map<UUID, Long> held = sessions.held();
+        held.keySet().removeIf(this::known);
+        for (UUID player : strays) {
+            Long epoch = held.get(player);
+            if (epoch == null) {
+                continue;
+            }
+            // seen twice, so not one that is just being claimed or saved
+            synchronized (lock(player)) {
+                if (!known(player)) {
+                    sessions.end(player, epoch, null, null);
+                }
+            }
+        }
+        strays = Set.copyOf(held.keySet());
+    }
+
+    private boolean known(UUID player) {
+        return online.containsKey(player) || logins.containsKey(player) || unsaved.containsKey(player);
     }
 
     /**
@@ -542,13 +584,17 @@ public final class PlayerSwitches {
                     onMain(() -> settle(uuid, handover, PlayerSessions.Grant.WITHDRAWN));
                     return;
                 }
+                if (!host.profiles().writeFailedSaves(uuid)) {
+                    onMain(() -> settle(uuid, handover, PlayerSessions.Grant.WITHDRAWN));
+                    return;
+                }
                 synchronized (lock(uuid)) {
                     if (leaving.get(uuid) != handover) {
                         return;     // they quit meanwhile, which saves the same data
                     }
                     grant = sessions.grant(uuid, handover.epoch, handover.profile, data, handover.server);
                 }
-            } catch (ReflectiveOperationException | SQLException e) {
+            } catch (ReflectiveOperationException | SQLException | RuntimeException e) {
                 host.logger().warning("Could not tell whether " + uuid + " was handed over; asking again: "
                         + e.getMessage());
                 askAgain(uuid, handover);
@@ -627,7 +673,9 @@ public final class PlayerSwitches {
         handover.nextLook = System.nanoTime() + Duration.ofMillis(500).toNanos();
         work(() -> {
             try {
-                if (sessions.holder(uuid) != null) {
+                String holder = sessions.holder(uuid);
+                // our own: an earlier try to take them back whose answer got lost
+                if (holder != null && !holder.equals(sessions.serverId())) {
                     handover.taken = true;
                 } else if (handover.taken || passed(handover.goneSince, UNCLAIMED)) {
                     takeBack(uuid, handover);
@@ -669,6 +717,7 @@ public final class PlayerSwitches {
      */
     public CompletableFuture<Boolean> quit(UUID player, @Nullable UUID profile,
                                            java.util.function.Supplier<@Nullable ProfileData> capture) {
+        quits.incrementAndGet(stripe(player));
         Handover handover = leaving.remove(player);
         Long epoch = online.remove(player);
         // a newer login of theirs has read what is out of date in a moment; joined() starts over
@@ -692,7 +741,11 @@ public final class PlayerSwitches {
     }
 
     private void end(UUID player, Unsaved last) {
-        unsaved.put(player, last);
+        // a login that came to nothing must not replace a save that still waits; that one ends the session too
+        if (unsaved.merge(player, last, (old, now) -> old.data != null && now.data == null ? old : now) != last) {
+            last.written.complete(false);
+            return;
+        }
         finishLater(player, last);
     }
 
@@ -743,7 +796,22 @@ public final class PlayerSwitches {
         if (unsaved.get(player) != last) {
             return;                 // done already
         }
-        settled(player, last, sessions.end(player, last.epoch, last.profile, last.data));
+        if (!host.profiles().writeFailedSaves(player) && !passed(last.since, SAVE_RETRIES)
+                && sessions.holds(player, last.epoch)) {
+            throw new SQLException("a save of another of their profiles is still missing");
+        }
+        try {
+            settled(player, last, sessions.end(player, last.epoch, last.profile, last.data));
+        } catch (SQLException e) {
+            if (last.data == null || !passed(last.since, SAVE_RETRIES)) {
+                throw e;
+            }
+            sessions.end(player, last.epoch, null, null);
+            unsaved.remove(player, last);
+            last.written.complete(false);
+            host.logger().log(Level.SEVERE, "Gave up saving " + player + ": the database answers but refuses it. They"
+                    + " go on from their save before.", e);
+        }
     }
 
     private void settled(UUID player, Unsaved last, boolean written) {

@@ -33,7 +33,8 @@ object EcoProfileResolver {
         frozen = plugin.server.onlinePlayers.mapNotNull { player ->
             val uuid = player.uniqueId
             if (profiles.handedOver(uuid)) uuid to nowhere(uuid)
-            else profiles.loadedActiveProfileId(uuid)?.let { uuid to EcoProfileBridge.shadowUuid(uuid, it) }
+            // not loadedActiveProfileId: that is null for someone about to change server
+            else runCatching { profiles.getActiveProfileId(uuid) }.getOrNull()?.let { uuid to EcoProfileBridge.shadowUuid(uuid, it) }
         }.toMap()
     }
 

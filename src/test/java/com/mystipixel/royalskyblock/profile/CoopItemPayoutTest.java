@@ -47,14 +47,26 @@ class CoopItemPayoutTest {
         }
 
         CoopItemPayout.Result deliver(List<String> items, boolean leftoverStored) {
+            return deliver(items, leftoverStored, true);
+        }
+
+        CoopItemPayout.Result deliver(List<String> items, boolean leftoverStored, boolean saved) {
             return CoopItemPayout.deliver(items, this,
-                    () -> saves.add(List.copyOf(held)),
+                    () -> saves.add(List.copyOf(held)) && saved,
                     left -> {
                         calls.add("store " + left);
                         return leftoverStored;
                     },
                     () -> calls.add("delete"));
         }
+    }
+
+    @Test
+    void nothingIsHandedOverWhenThePlayerCannotBeSaved() {
+        FakePlayer player = new FakePlayer(5);
+        assertEquals(CoopItemPayout.Result.ROLLED_BACK, player.deliver(List.of("a", "b"), true, false));
+        assertEquals(List.of("own"), player.held);
+        assertEquals(List.of(), player.calls, "the coop's row is still owed");
     }
 
     @Test

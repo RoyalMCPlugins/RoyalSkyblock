@@ -137,6 +137,11 @@ Good to know:
 
 - RoyalSkyblock moves its own data and what eco stores. Other plugins with their own player data need
   their own support for several servers.
+- Coins paid to a player from a server they are not on (`/pay`, an auction or bazaar sale) can get lost or
+  be overwritten, unless the plugin that pays them supports several servers.
+- Give every server its own `storage.server-id`. A player on one of two servers with the same id can't
+  join the other.
+- Reloading the plugin with a plugin manager kicks everyone online, after saving them.
 - Slots in `profile.externally-managed-hotbar-slots` and items other plugins keep across profiles stay on
   the server they are on.
 - The invite menu lists the players on the same server; use `/is invite <player>` for the others.
@@ -338,7 +343,9 @@ Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main threa
   `isForced()`, `setDenyMessage(String)`): a switch is about to happen and the old profile is still
   active. What a plugin puts into the player's inventory here, or in the `InventoryCloseEvent` that
   follows, is saved with the old profile. Cancel while a write for the player is in flight. A forced
-  switch (the player lost the coop they were on) cannot be cancelled. Not fired on join or quit.
+  switch (the player lost the coop they were on) cannot be cancelled. Not fired on join or quit. With
+  `network.enabled` it also comes with the cause `SERVER_CHANGE` before a player goes to another server:
+  `getTo()` is the same profile, no `ProfileSwitchEvent` follows, and cancelling keeps them here.
 - `ProfileCreateEvent` (`getProfileId()`, `getOwner()`, `getGamemode()`): a profile was created.
 - `CoopMemberRemoveEvent` (`getProfileId()`, `getIslandId()`, `getMember()`, `getMemberName()`,
   `getCause()`, `getActor()`, `getSettlement()`): a member left, was kicked, or the coop was deleted.

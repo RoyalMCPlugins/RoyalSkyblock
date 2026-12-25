@@ -64,7 +64,7 @@ public final class ProfileListener implements Listener {
         if (plugin.profiles().refused(player.getUniqueId())) {
             return;
         }
-        plugin.profiles().announceInvites(player);
+        plugin.profiles().announceInvites();
         if (plugin.travel() != null) {
             plugin.travel().joined(player);
         }

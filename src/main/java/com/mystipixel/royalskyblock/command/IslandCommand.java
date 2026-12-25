@@ -145,6 +145,12 @@ public final class IslandCommand {
         String targetName = args[1];
         org.bukkit.OfflinePlayer known = knownPlayer(targetName);
         if (known == null) {
+            if (plugin.network() != null) {
+                // someone who has only ever been on another server
+                findAndVisit(player, targetName, () -> plugin.storage().membersNamed(targetName).stream().findFirst()
+                        .map(member -> plugin.profiles().peekActiveProfileId(member.uuid())).orElse(null));
+                return;
+            }
             plugin.messages().send(player, "visit.no-target-island", "player", targetName);
             return;
         }
@@ -734,12 +740,13 @@ public final class IslandCommand {
     }
 
     private void invite(Player player, UUID target, String name) {
-        Reason error = plugin.profiles().invite(player, target, name);
-        if (error != null) {
-            plugin.messages().send(player, "coop.invite-error", "error", plugin.messages().raw(error));
-        } else {
-            plugin.messages().send(player, "coop.invite-sent", "player", name);
-        }
+        plugin.profiles().invite(player, target, name).thenAccept(error -> {
+            if (error != null) {
+                plugin.messages().send(player, "coop.invite-error", "error", plugin.messages().raw(error));
+            } else {
+                plugin.messages().send(player, "coop.invite-sent", "player", name);
+            }
+        });
     }
 
     void handleAccept(CommandSender sender) {
@@ -747,7 +754,10 @@ public final class IslandCommand {
             plugin.messages().send(sender, "general.players-only");
             return;
         }
-        var result = plugin.profiles().acceptInvite(player);
+        plugin.profiles().acceptInvite(player).thenAccept(result -> accepted(player, result));
+    }
+
+    private void accepted(Player player, com.mystipixel.royalskyblock.profile.ProfileManager.AcceptResult result) {
         if (result.profile() != null) {
             // straight onto the coop
             Profile joined = result.profile();
@@ -761,6 +771,7 @@ public final class IslandCommand {
         }
         switch (result.error() == null ? "none" : result.error()) {
             case "expired" -> plugin.messages().send(player, "coop.invite-expired");
+            case "storage" -> plugin.messages().send(player, new Reason("profile.errors.storage"));
             case "full" -> plugin.messages().send(player, "coop.invite-full");
             default -> plugin.messages().send(player, "coop.no-invite");
         }
@@ -771,11 +782,13 @@ public final class IslandCommand {
             plugin.messages().send(sender, "general.players-only");
             return;
         }
-        if (plugin.profiles().denyInvite(player)) {
-            plugin.messages().send(player, "coop.denied");
-        } else {
-            plugin.messages().send(player, "coop.no-invite");
-        }
+        plugin.profiles().denyInvite(player).whenComplete((denied, error) -> {
+            if (error != null) {
+                plugin.messages().send(player, new Reason("profile.errors.storage"));
+            } else {
+                plugin.messages().send(player, denied ? "coop.denied" : "coop.no-invite");
+            }
+        });
     }
 
     void handleKick(CommandSender sender, String[] args) {

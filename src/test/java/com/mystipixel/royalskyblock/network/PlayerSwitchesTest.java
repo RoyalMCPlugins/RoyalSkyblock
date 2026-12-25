@@ -116,6 +116,7 @@ class PlayerSwitchesTest {
                     loaded && !switches.leaving(PLAYER) ? PROFILE : null);
             when(profiles.holdBack(any())).thenAnswer(call -> busy);
             when(profiles.tuckAway(any())).thenReturn(true);
+            when(profiles.writeFailedSaves(any())).thenReturn(true);
             when(profiles.preload(any())).thenReturn(true);
             when(profiles.takeAll(any(), any(), any())).thenAnswer(call -> take());
             doAnswer(call -> {
@@ -358,6 +359,44 @@ class PlayerSwitchesTest {
         assertTrue(saved.get());
         Server b = new Server("b");
         assertNull(b.login().get());
+        b.join();
+        assertEquals(7, b.carried);
+    }
+
+    // the old connection ends while the new one of the same player is just logging in
+    @Test
+    void aQuitDuringTheNextLoginIsNotMissed() throws Exception {
+        Server a = playing("a", 7);
+        doAnswer(call -> {
+            Object claim = call.callRealMethod();
+            a.quit();
+            return claim;
+        }).doCallRealMethod().when(a.sessions).claim(any());
+        assertNull(a.login().get());
+        a.join();
+        assertTrue(a.loaded);
+        assertEquals(7, a.carried);
+        a.carried = 8;
+        assertTrue(a.quit().get(), "the session they play in is a live one");
+        assertEquals(8, a.stored());
+    }
+
+    @Test
+    void aLoginThatComesToNothingDoesNotReplaceTheLastSave() throws Exception {
+        Server a = playing("a", 7);
+        a.mayWrite.drainPermits();
+        doAnswer(call -> {
+            Object claim = call.callRealMethod();
+            a.quit();
+            return claim;
+        }).doCallRealMethod().when(a.sessions).claim(any());
+        assertNull(a.login().get());
+        a.switches.loginEnded(PLAYER);
+        a.mayWrite.release(1_000);
+        Server b = new Server("b");
+        CompletableFuture<String> login = b.login();
+        tickUntil(login::isDone);
+        assertNull(login.get());
         b.join();
         assertEquals(7, b.carried);
     }

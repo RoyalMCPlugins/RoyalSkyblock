@@ -48,7 +48,7 @@ final class ProfileRowWriter {
     private record Waiter(long ticket, CompletableFuture<Boolean> written) {
     }
 
-    private record Pending(long ticket, ProfileData data) {
+    private record Pending(long ticket, ProfileData data, ProfileRows to) {
     }
 
     private final Storage storage;
@@ -68,7 +68,7 @@ final class ProfileRowWriter {
 
     boolean saveNow(UUID profileId, UUID player, ProfileData data, ProfileRows to) {
         long ticket = tickets.incrementAndGet();
-        Slot slot = take(new Key(profileId, player), ticket, null);
+        Slot slot = take(new Key(profileId, player), ticket);
         synchronized (slot) {
             boolean written = false;
             try {
@@ -82,7 +82,7 @@ final class ProfileRowWriter {
 
     void deleteNow(UUID profileId, UUID player) {
         long ticket = tickets.incrementAndGet();
-        Slot slot = take(new Key(profileId, player), ticket, null);
+        Slot slot = take(new Key(profileId, player), ticket);
         synchronized (slot) {
             try {
                 storage.deleteProfileData(profileId, player);
@@ -118,7 +118,7 @@ final class ProfileRowWriter {
      */
     void handOff(UUID profileId, UUID player, CompletableFuture<Boolean> written) {
         long ticket = tickets.incrementAndGet();
-        Slot slot = take(new Key(profileId, player), ticket, null);
+        Slot slot = take(new Key(profileId, player), ticket);
         synchronized (slot) {
             // only to let a running write finish
         }
@@ -132,7 +132,7 @@ final class ProfileRowWriter {
         slots.compute(key, (k, existing) -> {
             Slot slot = existing != null ? existing : new Slot();
             slot.latest.set(ticket);
-            slot.pending = new Pending(ticket, data);
+            slot.pending = new Pending(ticket, data, to);
             if (written != null) {
                 slot.waiters.add(new Waiter(ticket, written));
             }
@@ -156,11 +156,11 @@ final class ProfileRowWriter {
     }
 
     // atomic with a queued forget, which must not drop a slot this ticket is being set on
-    private Slot take(Key key, long ticket, @Nullable ProfileData queued) {
+    private Slot take(Key key, long ticket) {
         return slots.compute(key, (k, existing) -> {
             Slot slot = existing != null ? existing : new Slot();
             slot.latest.set(ticket);
-            slot.pending = queued != null ? new Pending(ticket, queued) : null;
+            slot.pending = null;
             return slot;
         });
     }
@@ -200,12 +200,17 @@ final class ProfileRowWriter {
     // everything queued so far, which still gets written: a switch may have queued another profile's row. Keeps any
     // row a newer session (a quick rejoin) has taken a ticket on since.
     void forgetQueued(UUID player) {
+        forgetQueued(player, false);
+    }
+
+    /** @param keepFailed keeps the rows whose write failed, for {@link #writeFailed} */
+    void forgetQueued(UUID player, boolean keepFailed) {
         long upTo = tickets.get();
         background.execute(() -> {
             for (Key key : List.copyOf(slots.keySet())) {
                 if (key.player().equals(player)) {
                     slots.computeIfPresent(key, (k, slot) -> {
-                        if (slot.latest.get() > upTo) {
+                        if (slot.latest.get() > upTo || keepFailed && slot.pending != null) {
                             return slot;
                         }
                         slot.settle(Long.MAX_VALUE, false);
@@ -214,6 +219,31 @@ final class ProfileRowWriter {
                 }
             }
         });
+    }
+
+    /** Writes what is left of the player's rows because its write failed; false when something still is. Storage thread. */
+    boolean writeFailed(UUID player) {
+        boolean all = true;
+        for (Map.Entry<Key, Slot> entry : slots.entrySet()) {
+            Pending pending = entry.getValue().pending;
+            if (entry.getKey().player().equals(player) && pending != null) {
+                writeIfCurrent(entry.getKey(), pending.ticket(), pending.data(), pending.to());
+                all &= entry.getValue().pending == null;
+            }
+        }
+        return all;
+    }
+
+    /** Drops them: the player's session here is over, and another server may have written these rows since. */
+    void dropFailed(UUID player) {
+        for (Key key : List.copyOf(slots.keySet())) {
+            if (key.player().equals(player)) {
+                slots.computeIfPresent(key, (k, slot) -> {
+                    slot.settle(Long.MAX_VALUE, false);
+                    return null;
+                });
+            }
+        }
     }
 
     // Once the storage thread was stopped: what it never got to is not in the store. A write it could not

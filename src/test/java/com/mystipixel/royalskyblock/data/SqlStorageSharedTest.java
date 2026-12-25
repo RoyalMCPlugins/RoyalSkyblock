@@ -909,4 +909,20 @@ class SqlStorageSharedTest {
         assertEquals(List.of(), b.openInvites());
         assertTrue(b.takeInvite(player).expired());
     }
+
+    @Test
+    void aSecondServerWithTheSameIdDoesNotGetThePlayer() throws SQLException {
+        PlayerSessions first = open("a").sessions();
+        PlayerSessions second = open("a").sessions();
+        UUID player = UUID.randomUUID();
+        long held = first.claim(player).epoch();
+        assertEquals(java.util.Map.of(player, held), first.held());
+        assertEquals(java.util.Map.of(), second.held());
+        assertFalse(second.claim(player).granted());
+        // the same server after a crash: nobody refreshes the row any more
+        age(player, SqlStorage.HANDOFF_STALE.toMillis() / 2 + 1_000);
+        PlayerSessions.Claim again = second.claim(player);
+        assertTrue(again.granted() && again.fresh());
+        assertFalse(first.save(player, held, UUID.randomUUID(), level(1)));
+    }
 }

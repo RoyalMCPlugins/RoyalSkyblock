@@ -12,7 +12,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -32,7 +34,8 @@ public final class IslandTravel {
     private final RoyalSkyblockPlugin plugin;
     private final PlayerSwitches switches;
     private final IslandCommand commands;
-    private final Set<UUID> sending = new HashSet<>();
+    // the trip each player is on; a new object per trip, so an old timer can't end a later one
+    private final Map<UUID, Object> sending = new HashMap<>();
     // just brought here by this: if the island has moved on meanwhile, they are told and not sent after it
     private final Set<UUID> arriving = new HashSet<>();
 
@@ -59,7 +62,8 @@ public final class IslandTravel {
         if (hosted == null || arriving.contains(uuid) || !player.isOnline()) {
             return false;
         }
-        if (!sending.add(uuid)) {
+        Object trip = new Object();
+        if (sending.putIfAbsent(uuid, trip) != null) {
             return true;
         }
         String server = hosted.holder();
@@ -68,17 +72,29 @@ public final class IslandTravel {
             switches.sessions().sendTo(uuid, server, arrival, VALID);
             plugin.reloadSafe().next(() -> connect(player, server));
         });
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (sending.remove(uuid) && player.isOnline()) {
+        later(GIVE_UP_TICKS, () -> {
+            if (sending.remove(uuid, trip)) {
                 switches.work(() -> switches.sessions().forgetArrival(uuid));
                 plugin.messages().send(player, "network.send-failed", "server", server);
             }
-        }, GIVE_UP_TICKS);
+        });
         return true;
     }
 
+    // a reload cancels the plugin's own tasks, but not these
+    private void later(long ticks, Runnable task) {
+        long[] left = {ticks};
+        plugin.reloadSafe().everyTick(() -> {
+            if (left[0]-- > 0) {
+                return false;
+            }
+            task.run();
+            return true;
+        });
+    }
+
     private void connect(Player player, String server) {
-        if (!player.isOnline() || !sending.contains(player.getUniqueId())) {
+        if (!player.isOnline() || !sending.containsKey(player.getUniqueId())) {
             return;
         }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -97,8 +113,7 @@ public final class IslandTravel {
         switches.work(() -> {
             PlayerSessions.Arrival arrival = switches.sessions().arrival(uuid);
             if (arrival != null) {
-                plugin.reloadSafe().next(() ->
-                        Bukkit.getScheduler().runTaskLater(plugin, () -> arrive(player, arrival), ARRIVE_TICKS));
+                plugin.reloadSafe().next(() -> later(ARRIVE_TICKS, () -> arrive(player, arrival)));
             }
         });
     }
@@ -109,7 +124,7 @@ public final class IslandTravel {
             return;
         }
         arriving.add(uuid);
-        Bukkit.getScheduler().runTaskLater(plugin, () -> arriving.remove(uuid), GIVE_UP_TICKS);
+        later(GIVE_UP_TICKS, () -> arriving.remove(uuid));
         if (arrival.home() || arrival.profile() == null) {
             commands.handleHome(player);
         } else {
@@ -120,11 +135,5 @@ public final class IslandTravel {
     public void quit(Player player) {
         sending.remove(player.getUniqueId());
         arriving.remove(player.getUniqueId());
-    }
-
-    /** After a reload, which cancels the tasks that would do it. */
-    public void reset() {
-        sending.clear();
-        arriving.clear();
     }
 }

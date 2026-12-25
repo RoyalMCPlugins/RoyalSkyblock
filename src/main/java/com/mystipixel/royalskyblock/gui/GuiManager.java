@@ -1266,12 +1266,14 @@ public final class GuiManager implements Listener {
                     open(viewer, COOP_INVITE);
                     return;
                 }
-                Reason error = plugin.profiles().invite(viewer, target);
-                if (error != null) {
-                    plugin.messages().send(viewer, "coop.invite-error", "error", plugin.messages().raw(error));
-                } else {
-                    plugin.messages().send(viewer, "coop.invite-sent", "player", target.getName());
-                }
+                String name = target.getName();
+                plugin.profiles().invite(viewer, target).thenAccept(error -> {
+                    if (error != null) {
+                        plugin.messages().send(viewer, "coop.invite-error", "error", plugin.messages().raw(error));
+                    } else {
+                        plugin.messages().send(viewer, "coop.invite-sent", "player", name);
+                    }
+                });
                 open(viewer, COOP);
             });
         }
