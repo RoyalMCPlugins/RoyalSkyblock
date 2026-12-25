@@ -311,7 +311,7 @@ public final class AspIslandWorldService implements IslandWorldService {
                             my.getString("database", "royalskyblock"),
                             my.getString("username", "root"),
                             my.getString("password", ""),
-                            my.getString("properties", "useSSL=false"),
+                            com.mystipixel.royalskyblock.data.SqlSettings.mysqlProperties(my),
                             my.getInt("pool-size", 10));
                 } catch (Exception e) {
                     throw new IllegalStateException("Could not connect the RoyalSkyblock MySQL slime loader.", e);

@@ -46,7 +46,7 @@ storage:
     password: ""
     pool-size: 10
     # JDBC properties appended to the connection URL (query-string form, same as the rest of the suite).
-    properties: "useSSL=false&characterEncoding=utf8"
+    properties: "useSSL=false&characterEncoding=utf8&allowPublicKeyRetrieval=true"
 
 # World backend (Advanced Slime Paper)
 world:

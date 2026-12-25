@@ -67,8 +67,8 @@ public final class ProfileManager {
     private final SaveRequests saveRequests = new SaveRequests(SAVE_REQUEST_COOLDOWN_MILLIS);
     // kept through a relog, so quitting doesn't skip the wait; main thread only
     private final Map<UUID, Long> lastSwitch = new java.util.HashMap<>();
-    // callers of requestSaveTracked whose save was folded into one that has not run yet; main thread only
-    private final Map<UUID, List<CompletableFuture<Boolean>>> saveWaiters = new java.util.HashMap<>();
+    // callers of requestSaveTracked; main thread only
+    private final SaveAnswers saveAnswers;
     private final Map<UUID, Profile> profileCache = new ConcurrentHashMap<>();
     // null on stores nothing else writes to (eco storage)
     private volatile @Nullable VersionPoller<UUID> poller;
@@ -102,6 +102,13 @@ public final class ProfileManager {
         this.state = state;
         this.forfeits = new CoopForfeits(plugin, storage, this);
         this.answers = new ReloadSafeTasks(plugin);
+        this.saveAnswers = new SaveAnswers(finish -> {
+            if (Bukkit.isPrimaryThread()) {
+                finish.run();
+            } else {
+                answers.next(finish);
+            }
+        });
     }
 
     public @Nullable Profile getProfile(UUID id) {
@@ -858,17 +865,15 @@ public final class ProfileManager {
             }
         }
         // a save folded into one that now never runs is answered by this final save
-        List<CompletableFuture<Boolean>> waiting = saveWaiters.remove(player.getUniqueId());
-        if (shuttingDown) {
-            boolean saved = active != null && state.save(player, active);
-            if (waiting != null) {
-                waiting.forEach(w -> w.complete(saved));
-            }
+        CompletableFuture<Boolean> saved;
+        if (active == null) {
+            saved = CompletableFuture.completedFuture(false);
+        } else if (shuttingDown) {
+            saved = CompletableFuture.completedFuture(state.save(player, active));
         } else {
-            CompletableFuture<Boolean> saved = active != null
-                    ? state.saveQueued(player, active) : CompletableFuture.completedFuture(false);
-            report(saved, waiting == null ? List.of() : waiting);
+            saved = state.saveQueued(player, active);
         }
+        saveAnswers.answerWith(player.getUniqueId(), saved);
         // behind whatever is still queued: a switch just before may not have written the profile it left yet
         state.rows().forgetQueued(player.getUniqueId());
         state.notes().forget(player.getUniqueId());
@@ -952,24 +957,20 @@ public final class ProfileManager {
         switch (saveRequests.request(uuid, now)) {
             case NOW -> {
                 // includes anyone folded into a deferred save that never ran
-                List<CompletableFuture<Boolean>> waiting = saveWaiters.remove(uuid);
-                if (waiting == null) {
-                    waiting = new java.util.ArrayList<>();
-                }
                 if (written != null) {
-                    waiting.add(written);
+                    saveAnswers.add(uuid, written);
                 }
-                report(autosaveTracked(player), waiting);
+                saveAnswers.answerWith(uuid, autosaveTracked(player));
             }
             case DEFERRED -> {
                 if (written != null) {
-                    saveWaiters.computeIfAbsent(uuid, k -> new java.util.ArrayList<>()).add(written);
+                    saveAnswers.add(uuid, written);
                 }
                 scheduleDeferredSave(uuid);
             }
             case COALESCED -> {
                 if (written != null) {
-                    saveWaiters.computeIfAbsent(uuid, k -> new java.util.ArrayList<>()).add(written);
+                    saveAnswers.add(uuid, written);
                 }
             }
         }
@@ -982,12 +983,8 @@ public final class ProfileManager {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (saveRequests.due(uuid, System.currentTimeMillis())) {
                 Player online = Bukkit.getPlayer(uuid);
-                List<CompletableFuture<Boolean>> waiting = saveWaiters.remove(uuid);
-                if (online != null) {
-                    report(autosaveTracked(online), waiting == null ? List.of() : waiting);
-                } else if (waiting != null) {
-                    waiting.forEach(w -> w.complete(false));
-                }
+                saveAnswers.answerWith(uuid, online != null
+                        ? autosaveTracked(online) : CompletableFuture.completedFuture(false));
             }
         }, ticks);
     }
@@ -996,22 +993,6 @@ public final class ProfileManager {
     private CompletableFuture<Boolean> autosaveTracked(Player player) {
         UUID active = refused.contains(player.getUniqueId()) ? null : activeProfile.get(player.getUniqueId());
         return active == null ? CompletableFuture.completedFuture(false) : state.saveInBackground(player, active);
-    }
-
-    // hands a row write's outcome to the callers waiting on it, on the main thread
-    private void report(CompletableFuture<Boolean> write, List<CompletableFuture<Boolean>> waiting) {
-        if (waiting.isEmpty()) {
-            return;
-        }
-        write.whenComplete((ok, error) -> {
-            boolean result = error == null && Boolean.TRUE.equals(ok);
-            Runnable finish = () -> waiting.forEach(w -> w.complete(result));
-            if (Bukkit.isPrimaryThread()) {
-                finish.run();
-            } else {
-                answers.next(finish);
-            }
-        });
     }
 
     /** Goes on with the folded saves and the save answers a reload cancelled. From createTasks(). */
@@ -1266,7 +1247,11 @@ public final class ProfileManager {
         }
 
         if (current != null) {
-            state.saveQueued(player, current);
+            CompletableFuture<Boolean> saved = state.saveQueued(player, current);
+            // told next tick: a caller may hand something back at once, and the inventory is about to be replaced
+            CompletableFuture<Boolean> told = new CompletableFuture<>();
+            saveAnswers.answerWith(uuid, told);
+            answers.next(() -> saved.thenAccept(told::complete));
         }
         savingActive.put(uuid, targetId);
         plugin.writeAsync(() -> {
