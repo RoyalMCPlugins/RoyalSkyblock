@@ -56,7 +56,7 @@ network:
   # Turn it on for every server sharing the database, after reading "Several servers, one database" in the
   # README. It needs storage.type: mysql, world.slime-data-source: mysql, storage.server-id set to the
   # server's name in the proxy, and eco 2026.48 or newer storing its data in one shared database.
-  # If something is missing the log says so and it stays off. Needs a restart.
+  # Not together with RoyalGarden yet. If something is missing the log says so and it stays off. Needs a restart.
   enabled: false
 
 # World backend (Advanced Slime Paper)

@@ -120,6 +120,7 @@ server that has an island open when they go home, visit it or switch to its prof
 - eco 2026.48 or newer, with `profiles.eco-resolver` on and eco's `data-handler` on one database all
   servers share. eco moves its data to a new handler by itself and then stops the server once.
 - On Velocity, `bungee-plugin-message-channel` left on.
+- No RoyalGarden: its gardens can't be shared between servers yet.
 
 If something is missing, the log says what, and it stays off on that server.
 

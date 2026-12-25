@@ -111,7 +111,8 @@ messages:
     stayed: "&7You stay on this server; you can go on."
     # The player tried something that would change their data while they were being moved.
     leaving: "You are being moved to another server."
-    # Login refused: the server the player is on can't let them go yet. %reason% says why.
+    # Login refused: the server the player is on can't let them go yet. %reason% says why, dead is one of them.
+    dead: "You are dead there: respawn first."
     refused: "&cYou can't leave server &e%server%&c right now: &7%reason%"
     # Kicked: this server no longer has the player's data.
     session-lost: "&cThis server lost touch with your data. Please join again."
