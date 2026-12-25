@@ -50,6 +50,9 @@ import com.mystipixel.royalskyblock.listener.ProfileListener
 import com.mystipixel.royalskyblock.listener.ProtectionListener
 import com.mystipixel.royalskyblock.listener.VoidListener
 import com.mystipixel.royalskyblock.message.MessageManager
+import com.mystipixel.royalskyblock.network.IslandTravel
+import com.mystipixel.royalskyblock.network.LeavingPlayerListener
+import com.mystipixel.royalskyblock.network.PlayerSwitches
 import com.mystipixel.royalskyblock.perk.PerkService
 import com.mystipixel.royalskyblock.profile.GamemodeManager
 import com.mystipixel.royalskyblock.profile.PlayerStateService
@@ -109,6 +112,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     private var schematicService: SchematicService? = null
     private var profileManager: ProfileManager? = null
     private var stateService: PlayerStateService? = null
+    private var playerSwitches: PlayerSwitches? = null
+    private var islandTravel: IslandTravel? = null
     private var gamemodeManager: GamemodeManager? = null
     private val resetCooldown = com.mystipixel.royalskyblock.island.ResetCooldown(this)
     private val featureGate = com.mystipixel.royalskyblock.profile.FeatureGate(this)
@@ -353,6 +358,9 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.unloadService = IslandUnloadService(this)
         this.islandScanner = IslandScanner(this)
         this.profileManager = ProfileManager(this, store, stateService)
+        if (conf().getBoolean("network.enabled", false)) {
+            this.playerSwitches = PlayerSwitches.create(this)
+        }
         this.bankLevels = BankLevelManager(this)
         this.bankService = BankService(this, bankLevels, vaultHook)
         EconGuardHook.resolve(logger)?.let {
@@ -380,6 +388,12 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         registerCommands()
         server.pluginManager.registerEvents(ProtectionListener(this), this)
         server.pluginManager.registerEvents(ProfileListener(this), this)
+        playerSwitches?.let {
+            server.pluginManager.registerEvents(LeavingPlayerListener(it), this)
+            this.islandTravel = IslandTravel(this, it)
+            it.start()
+            logger.info("Players can change between the servers of this network; this one is '${it.sessions().serverId()}'.")
+        }
         server.pluginManager.registerEvents(IslandRulesListener(this), this)
         server.pluginManager.registerEvents(VoidListener(this), this)
         server.pluginManager.registerEvents(CommandGateListener(this), this)
@@ -455,6 +469,11 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             val period = SqlStorage.HANDOFF_STALE.toMillis() / 4 / 50
             server.scheduler.runTaskTimer(this, Runnable { submitHeartbeat() }, period, period)
         }
+        playerSwitches?.let { switches ->
+            server.scheduler.runTaskTimer(this, Runnable { switches.tick() }, 1L, 1L)
+            // coop invites sent on another server
+            server.scheduler.runTaskTimer(this, Runnable { profileManager?.announceInvites() }, 40L, 40L)
+        }
         // pick up island and profile changes made by other servers on a shared database
         islandManager?.startVersionPoll(100L)
         profileManager?.startVersionPoll(100L)
@@ -524,7 +543,8 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         executor.submit("heartbeat", Runnable {
             try {
                 sql.handoff().heartbeat()
-                if (leftoverPasses > 0) {
+                // PlayerSwitches refreshes its players itself, so this could free some who are on here
+                if (leftoverPasses > 0 && playerSwitches == null) {
                     // straight after the refresh above, so no player who is on here now can be freed
                     leftoverPasses--
                     releaseLeftPlayers(sql)
@@ -609,6 +629,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     override fun handleDisable() {
         EcoProfileResolver.freeze(this)
+        playerSwitches?.closing()
         // Save everyone online and every loaded island synchronously: the scheduler is stopping, so the
         // normal async saves won't run.
         var savedPlayers = 0
@@ -677,6 +698,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             }
         }
         dbExecutor = null
+        playerSwitches?.close()
         // the writes above are done, but the tick that would hand out their outcome never comes
         profileManager?.finishAnswers()
         (storage as? SqlStorage)?.let { releaseIslandClaims(it, "at shutdown") }
@@ -926,6 +948,12 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun storage(): Storage = storage!!
 
     fun profiles(): ProfileManager = profileManager!!
+
+    /** Players changing between the servers of a network; null unless network.enabled is on and possible here. */
+    fun network(): PlayerSwitches? = playerSwitches
+
+    /** Sends players after islands open on another server; null when [network] is. */
+    fun travel(): IslandTravel? = islandTravel
 
     /** The profile manager, or null before it exists (the resolver runs during startup). */
     fun profilesOrNull(): ProfileManager? = profileManager

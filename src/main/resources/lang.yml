@@ -103,6 +103,19 @@ messages:
       plugin-busy: "Something on the island is still being saved: wait a moment, then try again."
       plugin-refused: "%reason%"
 
+  # Several servers behind a proxy (network.enabled in config.yml).
+  network:
+    sending: "&7Your way leads to server &e%server%&7: taking you there..."
+    send-failed: "&cServer &e%server%&c couldn't be reached. Try again in a moment."
+    moving: "&7Saving your data for server &e%server%&7..."
+    stayed: "&7You stay on this server; you can go on."
+    # The player tried something that would change their data while they were being moved.
+    leaving: "You are being moved to another server."
+    # Login refused: the server the player is on can't let them go yet. %reason% says why.
+    refused: "&cYou can't leave server &e%server%&c right now: &7%reason%"
+    # Kicked: this server no longer has the player's data.
+    session-lost: "&cThis server lost touch with your data. Please join again."
+
   protection:
     cannot-build: "&cYou can't build on this island."
 

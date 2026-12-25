@@ -96,7 +96,7 @@ How it behaves:
   server's claims expire after 90 seconds.
 - **Player hand-off.** A player joining one server while the last one is still saving them is held at
   the login screen for up to 5 seconds, then turned away with `profile.still-saving` if the save hasn't
-  landed. Proxy (Velocity, BungeeCord) server switches are not supported yet.
+  landed. To let players change server through a proxy, see below.
 - **Shared data.** Island and profile changes are written column by column, so a change on one server
   never undoes one made on another; other servers pick it up within 5 seconds. Bank movements lock the
   account row, so a coop balance can't be spent twice from two servers.
@@ -105,9 +105,46 @@ How it behaves:
   unpaid about 5 minutes later.
 - **Schema.** The first server to start on a new plugin version migrates the database; the others wait
   for it. A server running an older plugin version than the database refuses to start.
-- Coop invites must be accepted on the server they were sent from, and the island trash stays on the
-  disk of the server that deleted the island.
+- Coop invites are kept in the database, so they survive a restart. The island trash stays on the disk
+  of the server that deleted the island.
 - Keep the servers' clocks in sync: offline catch-up and upgrade timers use the server clock.
+
+### Changing server through a proxy
+
+With Velocity or BungeeCord in front, set `network.enabled: true` on every server sharing the database
+(off by default, needs a restart). Players then change server with everything they have, are sent to the
+server that has an island open when they go home, visit it or switch to its profile, and `/is invite
+<player>` reaches players on the other servers. On top of the settings above it needs:
+
+- `storage.server-id` set to the server's name in the proxy's config.
+- eco 2026.48 or newer, with `profiles.eco-resolver` on and eco's `data-handler` on one database all
+  servers share. eco moves its data to a new handler by itself and then stops the server once.
+- On Velocity, `bungee-plugin-message-channel` left on.
+
+If something is missing, the log says what, and it stays off on that server.
+
+How a change works: the new server asks for the player while they log in. The old one stops everything
+they do, writes their inventory, ender chest, XP and eco data, and gives them up in the same database
+step, so two servers never have the same player. A player with a trade or purchase still running, or who
+is dead, is told to try again. If the new server doesn't let them in (whitelist, full), they get
+everything back and play on where they were.
+
+If a server crashes, its players can log in elsewhere after at most a minute, with their last save (see
+`profiles.autosave-interval-seconds`). A server that can't reach the database for 40 seconds kicks its
+players, because the others will soon take them over from their last save.
+
+Good to know:
+
+- RoyalSkyblock moves its own data and what eco stores. Other plugins with their own player data need
+  their own support for several servers.
+- Coins paid to a player from a server they are not on (`/pay`, an auction or bazaar sale) can get lost or
+  be overwritten, unless the plugin that pays them supports several servers.
+- Give every server its own `storage.server-id`. A player on one of two servers with the same id can't
+  join the other.
+- Reloading the plugin with a plugin manager kicks everyone online, after saving them.
+- Slots in `profile.externally-managed-hotbar-slots` and items other plugins keep across profiles stay on
+  the server they are on.
+- The invite menu lists the players on the same server; use `/is invite <player>` for the others.
 
 ## Commands
 
@@ -306,7 +343,9 @@ Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main threa
   `isForced()`, `setDenyMessage(String)`): a switch is about to happen and the old profile is still
   active. What a plugin puts into the player's inventory here, or in the `InventoryCloseEvent` that
   follows, is saved with the old profile. Cancel while a write for the player is in flight. A forced
-  switch (the player lost the coop they were on) cannot be cancelled. Not fired on join or quit.
+  switch (the player lost the coop they were on) cannot be cancelled. Not fired on join or quit. With
+  `network.enabled` it also comes with the cause `SERVER_CHANGE` before a player goes to another server:
+  `getTo()` is the same profile, no `ProfileSwitchEvent` follows, and cancelling keeps them here.
 - `ProfileCreateEvent` (`getProfileId()`, `getOwner()`, `getGamemode()`): a profile was created.
 - `CoopMemberRemoveEvent` (`getProfileId()`, `getIslandId()`, `getMember()`, `getMemberName()`,
   `getCause()`, `getActor()`, `getSettlement()`): a member left, was kicked, or the coop was deleted.

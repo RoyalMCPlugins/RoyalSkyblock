@@ -36,14 +36,15 @@ public final class ProfileListener implements Listener {
         if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) {
             return;
         }
-        String stillSaving = plugin.profiles().claimForLogin(event.getUniqueId());
-        if (stillSaving != null) {
-            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
-                    Text.color(plugin.messages().raw("profile.still-saving", "server", stillSaving)));
+        String refused = plugin.profiles().claimForLogin(event.getUniqueId());
+        if (refused != null) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, Text.color(refused));
             return;
         }
         if (!plugin.profiles().preload(event.getUniqueId())) {
-            // the database didn't answer: letting them in would load an empty slate over their real data
+            // the database didn't answer: letting them in would load an empty slate over their real data. Paper has
+            // no close event for a login refused here, so what was claimed above is let go here too.
+            plugin.profiles().discardPreload(event.getUniqueId());
             event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                     Text.color(plugin.messages().raw("profile.load-failed")));
         }
@@ -60,6 +61,13 @@ public final class ProfileListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         plugin.profiles().handleJoin(player);
+        if (plugin.profiles().refused(player.getUniqueId())) {
+            return;
+        }
+        plugin.profiles().announceInvites();
+        if (plugin.travel() != null) {
+            plugin.travel().joined(player);
+        }
         Bukkit.getScheduler().runTask(plugin, () -> {
             // banned while offline; whoever routes the spawns
             Island here = player.isOnline() ? plugin.islands().getIslandByWorld(player.getWorld()) : null;
@@ -122,5 +130,8 @@ public final class ProfileListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         plugin.profiles().handleQuit(event.getPlayer());
+        if (plugin.travel() != null) {
+            plugin.travel().quit(event.getPlayer());
+        }
     }
 }

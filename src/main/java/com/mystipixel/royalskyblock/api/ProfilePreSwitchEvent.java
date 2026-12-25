@@ -21,7 +21,8 @@ import java.util.UUID;
  *
  * <p>A plugin with an unfinished write for the player (escrow, a database call that will give or take
  * items) cancels the event. A {@link #isForced() forced} switch cannot be stopped: flush synchronously, or
- * key the late result by {@link #getFrom()}. Not fired on join or quit.
+ * key the late result by {@link #getFrom()}. Not fired on join or quit, except for
+ * {@link Cause#SERVER_CHANGE}.
  */
 public final class ProfilePreSwitchEvent extends Event implements Cancellable {
 
@@ -32,11 +33,17 @@ public final class ProfilePreSwitchEvent extends Event implements Cancellable {
         /** The player was kicked from, left, or lost the coop profile they were on. */
         COOP_REMOVED,
         /** Staff or another plugin moved them. */
-        ADMIN;
+        ADMIN,
+        /**
+         * The player is moving to another server of the network ({@code network.enabled}). The profile stays the same
+         * ({@link #getTo()} equals {@link #getFrom()}); this server saves it for the last time once the event has
+         * passed, and no {@link ProfileSwitchEvent} follows. Cancelling keeps the player here.
+         */
+        SERVER_CHANGE;
 
         /** Whether a switch for this reason happens even when the event is cancelled. */
         public boolean forced() {
-            return this != COMMAND;
+            return this != COMMAND && this != SERVER_CHANGE;
         }
     }
 

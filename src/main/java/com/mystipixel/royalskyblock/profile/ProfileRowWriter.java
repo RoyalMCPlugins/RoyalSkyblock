@@ -1,5 +1,6 @@
 package com.mystipixel.royalskyblock.profile;
 
+import com.mystipixel.royalskyblock.data.ProfileRows;
 import com.mystipixel.royalskyblock.data.Storage;
 import org.jetbrains.annotations.Nullable;
 
@@ -47,7 +48,7 @@ final class ProfileRowWriter {
     private record Waiter(long ticket, CompletableFuture<Boolean> written) {
     }
 
-    private record Pending(long ticket, ProfileData data) {
+    private record Pending(long ticket, ProfileData data, ProfileRows to) {
     }
 
     private final Storage storage;
@@ -62,12 +63,16 @@ final class ProfileRowWriter {
 
     // Writes now. Waits only if a background write of this same row is mid-flight, so it lands after it.
     boolean saveNow(UUID profileId, UUID player, ProfileData data) {
+        return saveNow(profileId, player, data, storage::saveProfileData);
+    }
+
+    boolean saveNow(UUID profileId, UUID player, ProfileData data, ProfileRows to) {
         long ticket = tickets.incrementAndGet();
-        Slot slot = take(new Key(profileId, player), ticket, null);
+        Slot slot = take(new Key(profileId, player), ticket);
         synchronized (slot) {
             boolean written = false;
             try {
-                written = storage.saveProfileData(profileId, player, data);
+                written = to.write(profileId, player, data);
             } finally {
                 slot.settle(ticket, written);
             }
@@ -77,7 +82,7 @@ final class ProfileRowWriter {
 
     void deleteNow(UUID profileId, UUID player) {
         long ticket = tickets.incrementAndGet();
-        Slot slot = take(new Key(profileId, player), ticket, null);
+        Slot slot = take(new Key(profileId, player), ticket);
         synchronized (slot) {
             try {
                 storage.deleteProfileData(profileId, player);
@@ -89,7 +94,7 @@ final class ProfileRowWriter {
 
     // data must already be captured (serialized) by the caller; only the storage write is deferred
     void saveLater(UUID profileId, UUID player, ProfileData data) {
-        saveLater(profileId, player, data, null);
+        saveLater(profileId, player, data, storage::saveProfileData, null);
     }
 
     /**
@@ -98,25 +103,43 @@ final class ProfileRowWriter {
      * completes exceptionally.
      */
     CompletableFuture<Boolean> saveLaterTracked(UUID profileId, UUID player, ProfileData data) {
+        return saveLaterTracked(profileId, player, data, storage::saveProfileData);
+    }
+
+    CompletableFuture<Boolean> saveLaterTracked(UUID profileId, UUID player, ProfileData data, ProfileRows to) {
         CompletableFuture<Boolean> written = new CompletableFuture<>();
-        saveLater(profileId, player, data, written);
+        saveLater(profileId, player, data, to, written);
         return written;
     }
 
-    private void saveLater(UUID profileId, UUID player, ProfileData data, @Nullable CompletableFuture<Boolean> written) {
+    /**
+     * Something else writes the row from here on: queued saves of it are skipped, and whoever waits for one hears
+     * how that write ended. Waits for a save that is running.
+     */
+    void handOff(UUID profileId, UUID player, CompletableFuture<Boolean> written) {
+        long ticket = tickets.incrementAndGet();
+        Slot slot = take(new Key(profileId, player), ticket);
+        synchronized (slot) {
+            // only to let a running write finish
+        }
+        written.whenComplete((ok, error) -> slot.settle(ticket, error == null && ok));
+    }
+
+    private void saveLater(UUID profileId, UUID player, ProfileData data, ProfileRows to,
+                           @Nullable CompletableFuture<Boolean> written) {
         Key key = new Key(profileId, player);
         long ticket = tickets.incrementAndGet();
         slots.compute(key, (k, existing) -> {
             Slot slot = existing != null ? existing : new Slot();
             slot.latest.set(ticket);
-            slot.pending = new Pending(ticket, data);
+            slot.pending = new Pending(ticket, data, to);
             if (written != null) {
                 slot.waiters.add(new Waiter(ticket, written));
             }
             return slot;
         });
         try {
-            background.execute(() -> writeIfCurrent(key, ticket, data));
+            background.execute(() -> writeIfCurrent(key, ticket, data, to));
         } catch (RuntimeException rejected) {
             if (written != null) {
                 written.complete(false);
@@ -133,17 +156,17 @@ final class ProfileRowWriter {
     }
 
     // atomic with a queued forget, which must not drop a slot this ticket is being set on
-    private Slot take(Key key, long ticket, @Nullable ProfileData queued) {
+    private Slot take(Key key, long ticket) {
         return slots.compute(key, (k, existing) -> {
             Slot slot = existing != null ? existing : new Slot();
             slot.latest.set(ticket);
-            slot.pending = queued != null ? new Pending(ticket, queued) : null;
+            slot.pending = null;
             return slot;
         });
     }
 
     // a missing slot means the player's rows were dropped after a newer save, which counts as superseded
-    private void writeIfCurrent(Key key, long ticket, ProfileData data) {
+    private void writeIfCurrent(Key key, long ticket, ProfileData data, ProfileRows to) {
         Slot slot = slots.get(key);
         if (slot == null) {
             return;
@@ -155,7 +178,7 @@ final class ProfileRowWriter {
             boolean written = false;
             slot.writing = true;
             try {
-                written = storage.saveProfileData(key.profileId(), key.player(), data);
+                written = to.write(key.profileId(), key.player(), data);
             } finally {
                 slot.writing = false;
                 slot.settle(ticket, written);
@@ -177,12 +200,17 @@ final class ProfileRowWriter {
     // everything queued so far, which still gets written: a switch may have queued another profile's row. Keeps any
     // row a newer session (a quick rejoin) has taken a ticket on since.
     void forgetQueued(UUID player) {
+        forgetQueued(player, false);
+    }
+
+    /** @param keepFailed keeps the rows whose write failed, for {@link #writeFailed} */
+    void forgetQueued(UUID player, boolean keepFailed) {
         long upTo = tickets.get();
         background.execute(() -> {
             for (Key key : List.copyOf(slots.keySet())) {
                 if (key.player().equals(player)) {
                     slots.computeIfPresent(key, (k, slot) -> {
-                        if (slot.latest.get() > upTo) {
+                        if (slot.latest.get() > upTo || keepFailed && slot.pending != null) {
                             return slot;
                         }
                         slot.settle(Long.MAX_VALUE, false);
@@ -191,6 +219,31 @@ final class ProfileRowWriter {
                 }
             }
         });
+    }
+
+    /** Writes what is left of the player's rows because its write failed; false when something still is. Storage thread. */
+    boolean writeFailed(UUID player) {
+        boolean all = true;
+        for (Map.Entry<Key, Slot> entry : slots.entrySet()) {
+            Pending pending = entry.getValue().pending;
+            if (entry.getKey().player().equals(player) && pending != null) {
+                writeIfCurrent(entry.getKey(), pending.ticket(), pending.data(), pending.to());
+                all &= entry.getValue().pending == null;
+            }
+        }
+        return all;
+    }
+
+    /** Drops them: the player's session here is over, and another server may have written these rows since. */
+    void dropFailed(UUID player) {
+        for (Key key : List.copyOf(slots.keySet())) {
+            if (key.player().equals(player)) {
+                slots.computeIfPresent(key, (k, slot) -> {
+                    slot.settle(Long.MAX_VALUE, false);
+                    return null;
+                });
+            }
+        }
     }
 
     // Once the storage thread was stopped: what it never got to is not in the store. A write it could not
