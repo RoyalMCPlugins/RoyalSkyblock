@@ -108,3 +108,5 @@ world/IslandWorldService listWorldNames ()Ljava/util/List;
 world/IslandWorldService loadIsland (Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
 world/IslandWorldService saveIsland (Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
 world/IslandWorldService unloadIsland (Ljava/lang/String;Z)Ljava/util/concurrent/CompletableFuture;
+world/IslandWorldService guardSaves (Ljava/lang/String;Lcom/mystipixel/royalskyblock/world/IslandWorldService$SaveCheck;)V
+world/IslandWorldService$SaveCheck mayWrite (Ljava/lang/String;)Z

@@ -2,8 +2,11 @@ package com.mystipixel.royalskyblock.world.asp.loaders;
 
 import com.infernalsuite.asp.api.exceptions.UnknownWorldException;
 import com.infernalsuite.asp.api.loaders.SlimeLoader;
+import com.mystipixel.royalskyblock.world.IslandTrash;
+import com.mystipixel.royalskyblock.world.WorldArchive;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.sql.Connection;
@@ -19,7 +22,7 @@ import java.util.List;
  * network can load any island. Shipped here because the ASP fork doesn't expose its loader classes on
  * the plugin classpath. Uses its own small HikariCP pool, separate from the metadata pool.
  */
-public final class RsbMysqlLoader implements SlimeLoader, AutoCloseable {
+public final class RsbMysqlLoader implements SlimeLoader, WorldArchive, AutoCloseable {
 
     private static final String CREATE_TABLE =
             "CREATE TABLE IF NOT EXISTS rsb_slime_worlds ("
@@ -31,6 +34,21 @@ public final class RsbMysqlLoader implements SlimeLoader, AutoCloseable {
     private static final String UPSERT_WORLD =
             "INSERT INTO rsb_slime_worlds (name, world) VALUES (?, ?) ON DUPLICATE KEY UPDATE world = VALUES(world)";
     private static final String DELETE_WORLD = "DELETE FROM rsb_slime_worlds WHERE name = ?";
+
+    private static final String ADD_WORLD = "INSERT IGNORE INTO rsb_slime_worlds (name, world) VALUES (?, ?)";
+
+    // the island trash of every server: when is the database's time, in milliseconds
+    private static final String CREATE_TRASH =
+            "CREATE TABLE IF NOT EXISTS rsb_slime_trash ("
+                    + "name VARCHAR(255) PRIMARY KEY, "
+                    + "deleted_at BIGINT NOT NULL, "
+                    + "world LONGBLOB NOT NULL)";
+    private static final String NOW = "CAST(UNIX_TIMESTAMP(NOW(3)) * 1000 AS SIGNED)";
+    private static final String ARCHIVE = "INSERT INTO rsb_slime_trash (name, deleted_at, world) SELECT ?, " + NOW
+            + ", world FROM rsb_slime_worlds WHERE name = ?";
+    private static final String LIST_TRASH = "SELECT name, LENGTH(world), deleted_at FROM rsb_slime_trash";
+    private static final String READ_TRASH = "SELECT world FROM rsb_slime_trash WHERE name = ?";
+    private static final String PRUNE_TRASH = "DELETE FROM rsb_slime_trash WHERE deleted_at < " + NOW + " - ?";
 
     private final HikariDataSource dataSource;
 
@@ -49,6 +67,7 @@ public final class RsbMysqlLoader implements SlimeLoader, AutoCloseable {
         try (Connection connection = dataSource.getConnection();
              Statement statement = connection.createStatement()) {
             statement.executeUpdate(CREATE_TABLE);
+            statement.executeUpdate(CREATE_TRASH);
             widen(connection, statement);
         }
     }
@@ -117,6 +136,71 @@ public final class RsbMysqlLoader implements SlimeLoader, AutoCloseable {
             statement.executeUpdate();
         } catch (SQLException e) {
             throw new IOException("Could not save slime world '" + worldName + "'", e);
+        }
+    }
+
+    /** Only if there is no world by that name yet; returns whether it was written. */
+    public boolean addWorld(String worldName, byte[] serializedWorld) throws IOException {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(ADD_WORLD)) {
+            statement.setString(1, worldName);
+            statement.setBytes(2, serializedWorld);
+            return statement.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new IOException("Could not save slime world '" + worldName + "'", e);
+        }
+    }
+
+    @Override
+    public void archive(String worldName, String archiveName) throws IOException {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(ARCHIVE)) {
+            statement.setString(1, archiveName);
+            statement.setString(2, worldName);
+            if (statement.executeUpdate() == 0) {
+                throw new IOException("no stored world '" + worldName + "'");
+            }
+        } catch (SQLException e) {
+            throw new IOException("Could not archive slime world '" + worldName + "'", e);
+        }
+    }
+
+    @Override
+    public List<IslandTrash.Entry> archives() throws IOException {
+        List<IslandTrash.Entry> archives = new ArrayList<>();
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(LIST_TRASH);
+             ResultSet rs = statement.executeQuery()) {
+            while (rs.next()) {
+                archives.add(new IslandTrash.Entry(rs.getString(1), rs.getLong(2), rs.getLong(3)));
+            }
+        } catch (SQLException e) {
+            throw new IOException("Could not list the island trash", e);
+        }
+        return archives;
+    }
+
+    @Override
+    public byte @Nullable [] readArchive(String archiveName) throws IOException {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(READ_TRASH)) {
+            statement.setString(1, archiveName);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() ? rs.getBytes(1) : null;
+            }
+        } catch (SQLException e) {
+            throw new IOException("Could not read '" + archiveName + "' from the island trash", e);
+        }
+    }
+
+    @Override
+    public int pruneArchives(long olderThanMillis) throws IOException {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(PRUNE_TRASH)) {
+            statement.setLong(1, olderThanMillis);
+            return statement.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Could not prune the island trash", e);
         }
     }
 

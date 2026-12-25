@@ -159,6 +159,7 @@ class LangDefaultsTest {
                 "&8» &e/is admin bank <player> [coop] [set <amount>] &7- view or set a bank account",
                 "&8» &e/is admin trash <list|restore <archive> <player>> &7- deleted-island archives",
                 "&8» &e/is admin orphans [purge] &7- worlds no island row references",
+                "&8» &e/is admin worlds copy <file-to-mysql|mysql-to-file> &7- after changing world.slime-data-source",
                 "&8» &e/is admin npc-open <player> <command> &7- run a command for a player (hub NPCs)"),
                 lang.getStringList("messages.admin.help"));
 

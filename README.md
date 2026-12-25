@@ -73,7 +73,10 @@ levels, bank, and menus).
   server and has no atomic updates, so servers sharing one eco database overwrite each other's island and
   profile lists; the plugin warns at startup if it sees eco storage on a shared eco handler).
 - **Island worlds** (`world.slime-data-source`): `file` (default), `mysql` or `mongo`. RoyalSkyblock ships
-  its own `SlimeLoader`s, so no ASP companion plugin is required.
+  its own `SlimeLoader`s, so no ASP companion plugin is required. Changing the setting doesn't move the
+  worlds. Restart with the new one, then run `/is admin worlds copy file-to-mysql` (or `mysql-to-file`)
+  before anyone joins: it copies island and Garden worlds, checks each copy and leaves the originals.
+  While worlds are missing from the database the log says so at startup.
 
 ### Several servers, one database
 
@@ -105,8 +108,9 @@ How it behaves:
   unpaid about 5 minutes later.
 - **Schema.** The first server to start on a new plugin version migrates the database; the others wait
   for it. A server running an older plugin version than the database refuses to start.
-- Coop invites are kept in the database, so they survive a restart. The island trash stays on the disk
-  of the server that deleted the island.
+- Coop invites are kept in the database, so they survive a restart.
+- With `world.slime-data-source: mysql` deleted islands go to a trash in the database, so any server can
+  list and restore them. Archives already in a server's `trash/` folder stay there and are still listed.
 - Keep the servers' clocks in sync: offline catch-up and upgrade timers use the server clock.
 
 ### Changing server through a proxy
@@ -120,7 +124,7 @@ server that has an island open when they go home, visit it or switch to its prof
 - eco 2026.48 or newer, with `profiles.eco-resolver` on and eco's `data-handler` on one database all
   servers share. eco moves its data to a new handler by itself and then stops the server once.
 - On Velocity, `bungee-plugin-message-channel` left on.
-- No RoyalGarden: its gardens can't be shared between servers yet.
+- If RoyalGarden is installed: `storage.type: mysql` in its own `config.yml`, on every server.
 
 If something is missing, the log says what, and it stays off on that server.
 
@@ -185,6 +189,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is admin border <blue\|red\|green\|off>` | Set the island border colour, live |
 | `/is admin info <player>` | Profile, members, island, upgrades and bank balances of a player's active profile |
 | `/is admin tp <player>` | Go to a player's island |
+| `/is admin worlds copy <file-to-mysql\|mysql-to-file>` | Copy the worlds after changing `world.slime-data-source` |
 | `/is admin delete <player> [confirm]` | Move a player's island into the trash |
 | `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
 | `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |

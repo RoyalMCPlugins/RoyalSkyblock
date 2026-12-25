@@ -17,11 +17,15 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class SaveTrackingLoader implements SlimeLoader, AutoCloseable {
 
-    /** Asked before every write. */
+    /** Asked before every write and delete. */
     @FunctionalInterface
     public interface SaveGuard {
         /** Throws when the world must not be written from this server. */
         void check(String worldName) throws IOException;
+
+        /** As {@link #check}, before a world is deleted. */
+        default void checkDelete(String worldName) throws IOException {
+        }
     }
 
     /** One save's outcome. {@code sequence} orders saves across threads; {@code error} is null on success. */
@@ -85,6 +89,7 @@ public final class SaveTrackingLoader implements SlimeLoader, AutoCloseable {
 
     @Override
     public void deleteWorld(String worldName) throws UnknownWorldException, IOException {
+        guard.checkDelete(worldName);
         delegate.deleteWorld(worldName);
         lastSave.remove(worldName);
     }

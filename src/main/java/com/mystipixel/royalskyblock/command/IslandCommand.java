@@ -1112,6 +1112,10 @@ public final class IslandCommand {
             handleTrashAdmin(sender, args);
             return;
         }
+        if (action.equals("worlds")) {
+            handleWorldsAdmin(sender, args);
+            return;
+        }
         if (action.equals("orphans")) {
             handleOrphansAdmin(sender, args);
             return;
@@ -1160,25 +1164,14 @@ public final class IslandCommand {
         String sub = args.length >= 3 ? args[2].toLowerCase(Locale.ROOT) : "list";
 
         if (sub.equals("list")) {
-            var entries = trash.list();
-            if (entries.isEmpty()) {
-                say(sender, "admin.trash.empty");
-                return;
-            }
-            say(sender, "admin.trash.header", "count", String.valueOf(entries.size()),
-                    "days", String.valueOf(trash.retentionDays()));
-            var fmt = java.time.format.DateTimeFormatter.ofPattern(plugin.messages().raw("admin.trash.date-format"))
-                    .withZone(java.time.ZoneId.systemDefault());
-            int shown = 0;
-            for (var entry : entries) {
-                if (shown++ >= 15) {
-                    say(sender, "admin.trash.more", "count", String.valueOf(entries.size() - 15));
-                    break;
+            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    var entries = trash.list();
+                    onMain(() -> showTrash(sender, trash, entries));
+                } catch (java.io.IOException e) {
+                    onMain(() -> say(sender, "admin.trash.read-failed", "error", String.valueOf(e.getMessage())));
                 }
-                say(sender, "admin.trash.line", "size", String.valueOf(entry.size() / 1024),
-                        "date", fmt.format(java.time.Instant.ofEpochMilli(entry.modified())), "file", entry.fileName());
-            }
-            say(sender, "admin.trash.restore-hint");
+            });
             return;
         }
 
@@ -1201,23 +1194,97 @@ public final class IslandCommand {
                 say(sender, "admin.trash.has-island");
                 return;
             }
-            byte[] data;
-            try {
-                data = trash.read(args[3]);
-            } catch (Exception e) {
-                say(sender, "admin.trash.read-failed", "error", String.valueOf(e.getMessage()));
-                return;
-            }
-            plugin.islands().restoreIsland(profileId, data).whenComplete((island, error) -> onMain(() -> {
-                if (error != null) {
-                    say(sender, "admin.trash.restore-failed", "error", String.valueOf(error.getMessage()));
-                } else {
-                    say(sender, "admin.trash.restored", "player", args[4], "archive", args[3]);
+            plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+                byte[] data;
+                try {
+                    data = trash.read(args[3]);
+                } catch (Exception e) {
+                    onMain(() -> say(sender, "admin.trash.read-failed", "error", String.valueOf(e.getMessage())));
+                    return;
                 }
-            }));
+                onMain(() -> restoreFromTrash(sender, profileId, data, args[4], args[3]));
+            });
             return;
         }
         say(sender, "admin.trash.usage");
+    }
+
+    private void showTrash(CommandSender sender, com.mystipixel.royalskyblock.world.IslandTrash trash,
+                           java.util.List<com.mystipixel.royalskyblock.world.IslandTrash.Entry> entries) {
+        if (entries.isEmpty()) {
+            say(sender, "admin.trash.empty");
+            return;
+        }
+        say(sender, "admin.trash.header", "count", String.valueOf(entries.size()),
+                "days", String.valueOf(trash.retentionDays()));
+        var fmt = java.time.format.DateTimeFormatter.ofPattern(plugin.messages().raw("admin.trash.date-format"))
+                .withZone(java.time.ZoneId.systemDefault());
+        int shown = 0;
+        for (var entry : entries) {
+            if (shown++ >= 15) {
+                say(sender, "admin.trash.more", "count", String.valueOf(entries.size() - 15));
+                break;
+            }
+            say(sender, "admin.trash.line", "size", String.valueOf(entry.size() / 1024),
+                    "date", fmt.format(java.time.Instant.ofEpochMilli(entry.modified())), "file", entry.fileName());
+        }
+        say(sender, "admin.trash.restore-hint");
+    }
+
+    private void restoreFromTrash(CommandSender sender, UUID profileId, byte[] data, String player, String archive) {
+        if (plugin.islands().getIslandByProfileFresh(profileId) != null) {
+            say(sender, "admin.trash.has-island");      // made while the archive was being read
+            return;
+        }
+        plugin.islands().restoreIsland(profileId, data).whenComplete((island, error) -> onMain(() -> {
+            if (error != null) {
+                say(sender, "admin.trash.restore-failed", "error", String.valueOf(error.getMessage()));
+            } else {
+                say(sender, "admin.trash.restored", "player", player, "archive", archive);
+            }
+        }));
+    }
+
+    private boolean copyingWorlds;
+
+    // /is admin worlds copy <file-to-mysql|mysql-to-file> [overwrite]: for a changed world.slime-data-source.
+    void handleWorldsAdmin(CommandSender sender, String[] args) {
+        String way = args.length >= 4 && args[2].equalsIgnoreCase("copy") ? args[3].toLowerCase(Locale.ROOT) : "";
+        if (!way.equals("file-to-mysql") && !way.equals("mysql-to-file")) {
+            say(sender, "admin.worlds.usage");
+            return;
+        }
+        if (copyingWorlds) {
+            say(sender, "admin.worlds.busy");
+            return;
+        }
+        copyingWorlds = true;
+        boolean overwrite = args.length >= 5 && args[4].equalsIgnoreCase("overwrite");
+        say(sender, "admin.worlds.started");
+        plugin.reloadSafe().async(() -> {
+            try {
+                var result = plugin.worlds().copyWorlds(way.equals("file-to-mysql"), overwrite);
+                onMain(() -> {
+                    copyingWorlds = false;
+                    say(sender, "admin.worlds.done", "copied", String.valueOf(result.copied()),
+                            "same", String.valueOf(result.same()));
+                    if (!result.different().isEmpty()) {
+                        say(sender, "admin.worlds.different", "count", String.valueOf(result.different().size()));
+                        plugin.getLogger().info("Not copied, because the other store has another world by that name: "
+                                + String.join(", ", result.different()));
+                    }
+                    if (!result.open().isEmpty()) {
+                        say(sender, "admin.worlds.open", "count", String.valueOf(result.open().size()));
+                    }
+                });
+            } catch (Exception | LinkageError e) {
+                plugin.getLogger().log(java.util.logging.Level.WARNING, "Could not copy the worlds", e);
+                onMain(() -> {
+                    copyingWorlds = false;
+                    say(sender, "admin.worlds.failed", "error", String.valueOf(e.getMessage()));
+                });
+            }
+        });
     }
 
     // /is admin orphans [purge]: store worlds no island row references. Purge always archives to the
