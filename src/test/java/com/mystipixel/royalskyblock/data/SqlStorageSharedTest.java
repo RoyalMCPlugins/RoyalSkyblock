@@ -943,4 +943,53 @@ class SqlStorageSharedTest {
         assertTrue(a.findTakeOver(player).done());
         assertEquals(first.moved(), a.findTakeOver(player).moved());
     }
+
+    @Test
+    void moneyPaidInUnderAReferenceCountsOnce() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        String account = "p:" + UUID.randomUUID();
+        BankMutation upTo1000 = locked -> {
+            double credit = Math.min(700, 1000 - locked.balance());
+            return credit <= 0 ? BankOutcome.refuse(locked, null)
+                    : BankOutcome.write(locked.withBalance(locked.balance() + credit), "PAID_IN", credit, "test");
+        };
+        assertEquals(700, a.bankTransactionOnce(account, 1, "other:1", upTo1000).amount());
+        BankOutcome again = b.bankTransactionOnce(account, 1, "other:1", upTo1000);
+        assertEquals(700, again.amount());
+        assertFalse(again.written());
+        assertEquals(700, a.getBankAccount(account).balance());
+        assertEquals(300, b.bankTransactionOnce(account, 1, "other:2", upTo1000).amount());
+        // refused: the reference is still free, and other accounts have their own
+        assertEquals(0, a.bankTransactionOnce(account, 1, "other:3", upTo1000).amount());
+        a.bankTransaction(account, 1, locked -> BankOutcome.write(locked.withBalance(900), "WITHDRAW", 100, "test"));
+        assertEquals(100, a.bankTransactionOnce(account, 1, "other:3", upTo1000).amount());
+        assertEquals(700, a.bankTransactionOnce("p:" + UUID.randomUUID(), 1, "other:1", upTo1000).amount());
+        assertEquals(1000, b.getBankAccount(account).balance());
+    }
+
+    @Test
+    void theSameReferenceOnTwoServersAtOnceCountsOnce() throws Exception {
+        List<SqlStorage> servers = List.of(open("a"), open("b"));
+        String account = "p:" + UUID.randomUUID();
+        List<Thread> threads = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger written = new java.util.concurrent.atomic.AtomicInteger();
+        for (SqlStorage server : servers) {
+            Thread thread = new Thread(() -> {
+                for (int i = 0; i < 50; i++) {
+                    if (server.bankTransactionOnce(account, 1, "other:" + i, locked -> BankOutcome.write(
+                            locked.withBalance(locked.balance() + 1), "PAID_IN", 1, "test")).written()) {
+                        written.incrementAndGet();
+                    }
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        assertEquals(50, written.get());
+        assertEquals(50, servers.get(0).getBankAccount(account).balance());
+    }
 }

@@ -23,6 +23,11 @@ public record BankOutcome(@Nullable BankAccount account, @Nullable String type, 
         return new BankOutcome(current, null, 0, null, why, false, false);
     }
 
+    /** This was written before, with this amount; nothing was written now. */
+    public static BankOutcome repeated(BankAccount current, double amount) {
+        return new BankOutcome(current, null, amount, null, null, false, false);
+    }
+
     /** Failed and rolled back: nothing was written. */
     public static BankOutcome failure() {
         return new BankOutcome(null, null, 0, null, null, true, false);

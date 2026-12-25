@@ -326,6 +326,16 @@ the coop island (`island.protection.members-need-active-profile`). Use it instea
 `canBuild(UUID player, Location at)` is the protection's own answer for one place, border and trusted
 players included; call it on the main thread.
 
+`islandMayTake(Item item)` tells something that collects items by itself on an island, such as a minion, whether it
+may take one from the ground. It is false where a hopper may not take it either: on an island whose gamemode has
+`pickup-from-others: false`, for an item dropped on another profile. Call it on the main thread.
+
+`payIntoBank(UUID player, UUID profile, double amount, String reference, String source)` pays money your plugin holds
+for a player into their bank on one of their profiles, online or not. It returns a `CompletableFuture<Double>` with
+what has been credited under that reference: less than the amount when the bank is full, 0 when nothing was credited,
+-1 when it can't be said right now. A reference is credited once per profile, so write down both before you call, and
+call again with the same profile and reference after -1 or a crash.
+
 `islandIn(String worldName)` and `islandOf(UUID player)` return an `IslandInfo` (id,
 profile, world, radius, level, upgrade tiers) or null, and `membersOf(UUID profileId)` the roster with
 each role. These three never wait for the database: something not read yet is null or empty the first time.

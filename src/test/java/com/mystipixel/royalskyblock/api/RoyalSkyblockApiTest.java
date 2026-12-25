@@ -35,6 +35,15 @@ class RoyalSkyblockApiTest {
     }
 
     @Test
+    void bankAndItemCallsKeepTheirReflectionSignatures() throws Exception {
+        Class<?> api = Class.forName("com.mystipixel.royalskyblock.api.RoyalSkyblockApi");
+        assertEquals(java.util.concurrent.CompletableFuture.class, api.getMethod("payIntoBank", UUID.class, UUID.class,
+                double.class, String.class, String.class).getReturnType());
+        assertEquals(boolean.class,
+                api.getMethod("islandMayTake", org.bukkit.entity.Item.class).getReturnType());
+    }
+
+    @Test
     void profileNotesKeepTheirReflectionSignatures() throws Exception {
         Class<?> api = Class.forName("com.mystipixel.royalskyblock.api.RoyalSkyblockApi");
         assertEquals(boolean.class,

@@ -33,6 +33,7 @@ import java.util.LinkedHashSet;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -441,6 +442,24 @@ public final class EcoStorage implements Storage {
         removeFromIndex(islandIndexKey, id.toString());
         removeFromIndex(pendingIndexKey, id.toString());
         return true;
+    }
+
+    @Override
+    public @Nullable Profile findProfile(UUID id) {
+        Profile found = getProfile(id);
+        EcoPlayerValues values = found != null ? null
+                : EcoPlayerValues.of(Bukkit.getPluginManager().getPlugin("eco"));
+        if (values == null) {
+            return found;
+        }
+        try {
+            if (present((Config) values.read(id, List.of(profileKey)).get(profileKey))) {
+                throw new StorageException("Profile " + id + " is stored but could not be loaded", null);
+            }
+            return null;
+        } catch (ReflectiveOperationException e) {
+            throw new StorageException("Could not load profile " + id, e);
+        }
     }
 
     @Override
@@ -1019,17 +1038,73 @@ public final class EcoStorage implements Storage {
     // one server only, so a read-mutate-write under one lock is enough
     @Override
     public synchronized BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work) {
+        return bankTransaction(accountId, startingLevel, null, work);
+    }
+
+    @Override
+    public synchronized BankOutcome bankTransactionOnce(String accountId, int startingLevel, String reference,
+                                                        BankMutation work) {
+        UUID id = bankUuid(accountId);
+        EcoPlayerValues values;
+        try {
+            values = values();
+            values.read(id, List.of(bankKey));   // a failed read would look like an empty account below
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            plugin.getLogger().warning("Bank account " + accountId + " can't be read: " + e.getMessage());
+            return BankOutcome.failure();
+        }
+        BankOutcome outcome = bankTransaction(accountId, startingLevel, reference, work);
+        if (outcome.failed() || outcome.refusal() != null) {
+            return outcome;
+        }
+        try {
+            // whoever asked forgets the money now, so it may not be only in eco's memory
+            if (values.settle(id, Duration.ofSeconds(2))
+                    && values.read(id, List.of(bankKey)).get(bankKey) instanceof Config stored
+                    && paidBefore(orEmpty(stored.getStringsOrNull("references")), reference) != null) {
+                return outcome;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // unknown, as below
+        }
+        return BankOutcome.unknown();
+    }
+
+    // each entry is amount;reference
+    private static @Nullable Double paidBefore(List<String> references, String reference) {
+        for (String known : references) {
+            int end = known.indexOf(';');
+            if (known.substring(end + 1).equals(reference)) {
+                return parseDouble(known.substring(0, end));
+            }
+        }
+        return null;
+    }
+
+    private BankOutcome bankTransaction(String accountId, int startingLevel, @Nullable String reference,
+                                        BankMutation work) {
         BankAccount stored = getBankAccount(accountId);
+        List<String> references = new ArrayList<>(
+                orEmpty(read(bankUuid(accountId), bankKey).getStringsOrNull("references")));
+        Double before = reference == null ? null : paidBefore(references, reference);
+        if (before != null) {
+            return BankOutcome.repeated(stored, before);
+        }
         BankOutcome outcome = work.apply(stored != null ? stored : new BankAccount(accountId, 0.0, startingLevel, 0L));
         if (!outcome.written()) {
             return outcome;
         }
         BankAccount updated = outcome.account();
-        return saveBankAccountWithTxn(updated, outcome.type(), outcome.amount(), updated.balance(), outcome.note())
+        if (reference != null) {
+            references.add(outcome.amount() + ";" + reference);
+        }
+        return saveBankAccountWithTxn(updated, references, outcome.type(), outcome.amount(), updated.balance(),
+                outcome.note())
                 ? outcome : BankOutcome.failure();
     }
 
-    private boolean saveBankAccountWithTxn(BankAccount account, String type, double amount,
+    // references are in the account's own row, so they are never stored without the money or the other way round
+    private boolean saveBankAccountWithTxn(BankAccount account, List<String> references, String type, double amount,
                                           double balanceAfter, String note) {
         UUID id = bankUuid(account.id());
 
@@ -1039,6 +1114,9 @@ public final class EcoStorage implements Storage {
         row.set("level", account.level());
         putLong(row, "last-interest", account.lastInterest());
         row.set("interest-floor", account.interestFloor());
+        if (!references.isEmpty()) {
+            row.set("references", references);
+        }
         write(id, bankKey, row);
 
         List<String> ledger = new ArrayList<>();
@@ -1054,7 +1132,7 @@ public final class EcoStorage implements Storage {
 
     // For SqliteMigration only: writes the account and its existing ledger (newest first) without
     // appending a transaction, so the migrated history is kept.
-    void importBankAccount(BankAccount account, List<BankTxn> newestFirst) {
+    void importBankAccount(BankAccount account, Map<String, Double> references, List<BankTxn> newestFirst) {
         UUID id = bankUuid(account.id());
 
         Config row = Configs.empty();
@@ -1063,6 +1141,9 @@ public final class EcoStorage implements Storage {
         row.set("level", account.level());
         putLong(row, "last-interest", account.lastInterest());
         row.set("interest-floor", account.interestFloor());
+        if (!references.isEmpty()) {
+            row.set("references", references.entrySet().stream().map(e -> e.getValue() + ";" + e.getKey()).toList());
+        }
         write(id, bankKey, row);
 
         List<String> ledger = new ArrayList<>();
