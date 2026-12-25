@@ -37,13 +37,14 @@ public final class RsbMysqlLoader implements SlimeLoader, WorldArchive, AutoClos
 
     private static final String ADD_WORLD = "INSERT IGNORE INTO rsb_slime_worlds (name, world) VALUES (?, ?)";
 
-    // the island trash of every server: when is the database's time, in milliseconds
+    // the island trash of every server: when is the database's time, in milliseconds.
+    // Not from NOW(), which jumps where clocks are changed twice a year.
     private static final String CREATE_TRASH =
             "CREATE TABLE IF NOT EXISTS rsb_slime_trash ("
                     + "name VARCHAR(255) PRIMARY KEY, "
                     + "deleted_at BIGINT NOT NULL, "
                     + "world LONGBLOB NOT NULL)";
-    private static final String NOW = "CAST(UNIX_TIMESTAMP(NOW(3)) * 1000 AS SIGNED)";
+    private static final String NOW = "(CAST(UNIX_TIMESTAMP() AS SIGNED) * 1000)";
     private static final String ARCHIVE = "INSERT INTO rsb_slime_trash (name, deleted_at, world) SELECT ?, " + NOW
             + ", world FROM rsb_slime_worlds WHERE name = ?";
     private static final String LIST_TRASH = "SELECT name, LENGTH(world), deleted_at FROM rsb_slime_trash";

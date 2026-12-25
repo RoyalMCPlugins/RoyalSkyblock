@@ -1276,8 +1276,12 @@ public final class IslandCommand {
                     if (!result.open().isEmpty()) {
                         say(sender, "admin.worlds.open", "count", String.valueOf(result.open().size()));
                     }
+                    if (!result.failed().isEmpty()) {
+                        say(sender, "admin.worlds.some-failed", "count", String.valueOf(result.failed().size()));
+                        plugin.getLogger().warning("Could not be copied: " + String.join(", ", result.failed()));
+                    }
                 });
-            } catch (Exception | LinkageError e) {
+            } catch (Throwable e) {                    // whatever it was, the command must work again
                 plugin.getLogger().log(java.util.logging.Level.WARNING, "Could not copy the worlds", e);
                 onMain(() -> {
                     copyingWorlds = false;

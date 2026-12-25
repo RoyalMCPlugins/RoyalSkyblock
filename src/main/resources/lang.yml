@@ -489,8 +489,10 @@ messages:
       # %copied% %same% (were there already)
       done: "&aCopied &f%copied%&a world(s). &7%same% were there already. The originals are untouched."
       # %count%
-      different: "&e%count% world(s) were left alone: another one by that name is there already (names in the console). &7Add &foverwrite&7 to replace them; that is only possible for the store that is not in use."
+      different: "&e%count% world(s) were left alone: another one by that name is there already (names in the console). &7Add &foverwrite&7 to replace them: only for the store that is not in use, and only with every other server that shares it stopped."
       open: "&e%count% world(s) are open right now and were not copied. &7Run this again with nobody online."
+      # %count%
+      some-failed: "&c%count% world(s) could not be copied. &7Which ones and why is in the console."
       failed: "&cCould not copy the worlds: &f%error%"
     orphans:
       list-failed: "&cCould not list the world store: &f%error%"

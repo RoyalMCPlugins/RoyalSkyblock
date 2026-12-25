@@ -70,7 +70,7 @@ class MySqlWorldStoreTest {
         mysql.saveWorld("garden_b", new byte[]{2});
         mysql.saveWorld("island_c", new byte[]{9});
         CopyResult result = WorldCopy.run(files, mysql, true, false, "island_open"::equals);
-        assertEquals(new CopyResult(1, 1, List.of("island_c"), List.of("island_open")), result);
+        assertEquals(new CopyResult(1, 1, List.of("island_c"), List.of("island_open"), List.of()), result);
         assertArrayEquals(new byte[]{1}, mysql.readWorld("island_a"));
         assertArrayEquals(new byte[]{9}, mysql.readWorld("island_c"));
         assertArrayEquals(new byte[]{1}, files.readWorld("island_a"));
@@ -81,12 +81,34 @@ class MySqlWorldStoreTest {
         mysql.saveWorld("island_a", new byte[]{5});
         mysql.saveWorld("island_new", new byte[]{6});
         files.saveWorld("island_a", new byte[]{1});
-        assertEquals(new CopyResult(1, 0, List.of("island_a"), List.of()),
+        assertEquals(new CopyResult(1, 0, List.of("island_a"), List.of(), List.of()),
                 WorldCopy.run(files, mysql, false, false, name -> false));
         assertArrayEquals(new byte[]{1}, files.readWorld("island_a"));
-        assertEquals(new CopyResult(1, 1, List.of(), List.of()),
+        assertEquals(new CopyResult(1, 1, List.of(), List.of(), List.of()),
                 WorldCopy.run(files, mysql, false, true, name -> false));
         assertArrayEquals(new byte[]{5}, files.readWorld("island_a"));
+    }
+
+    @Test
+    void aWorldOverwrittenInTheDatabaseIsInItsTrash() throws Exception {
+        files.saveWorld("island_a", new byte[]{1});
+        mysql.saveWorld("island_a", new byte[]{9});
+        assertEquals(1, WorldCopy.run(files, mysql, true, true, name -> false).copied());
+        assertArrayEquals(new byte[]{1}, mysql.readWorld("island_a"));
+        assertArrayEquals(new byte[]{9}, mysql.readArchive(mysql.archives().getFirst().fileName()));
+        assertEquals(0, WorldCopy.run(files, mysql, true, true, name -> false).copied());
+        assertEquals(1, mysql.archives().size());
+    }
+
+    @Test
+    void oneWorldThatFailsDoesNotStopTheOthers() throws Exception {
+        files.saveWorld("island_a", new byte[]{1});
+        files.saveWorld("island_" + "x".repeat(200), new byte[]{2});
+        run("ALTER TABLE " + database + ".rsb_slime_worlds MODIFY name VARCHAR(100)");
+        CopyResult result = WorldCopy.run(files, mysql, true, false, name -> false);
+        assertEquals(1, result.copied());
+        assertEquals(1, result.failed().size());
+        assertArrayEquals(new byte[]{1}, mysql.readWorld("island_a"));
     }
 
     @Test
@@ -101,7 +123,7 @@ class MySqlWorldStoreTest {
         assertNull(mysql.readArchive("island_b-1.slime"));
         assertThrows(IOException.class, () -> mysql.archive("island_a", "island_a-2.slime"));
         assertEquals(0, mysql.pruneArchives(60_000));
-        Thread.sleep(5);
+        Thread.sleep(1_100);                           // the trash counts in seconds
         assertEquals(1, mysql.pruneArchives(1));
         assertEquals(List.of(), mysql.archives());
     }

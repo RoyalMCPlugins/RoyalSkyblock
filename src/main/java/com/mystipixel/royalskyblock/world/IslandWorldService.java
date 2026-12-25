@@ -106,15 +106,18 @@ public interface IslandWorldService {
      * @param same      how many were there already, the same
      * @param different left alone because the other store has other contents under that name
      * @param open      left out because they are loaded on this server
+     * @param failed    the ones that could not be copied, each with the reason
      */
-    record CopyResult(int copied, int same, java.util.List<String> different, java.util.List<String> open) {
+    record CopyResult(int copied, int same, java.util.List<String> different, java.util.List<String> open,
+                      java.util.List<String> failed) {
     }
 
     /**
      * Copies every stored world from the files to the database, or back. The source keeps its worlds. Blocking: call
      * off the main thread.
      *
-     * @param overwrite replace different worlds as well; refused for the store in use
+     * @param overwrite replace different worlds as well, keeping what a database had in its trash; refused for the
+     *                  store in use
      */
     default CopyResult copyWorlds(boolean toMysql, boolean overwrite) throws Exception {
         throw new UnsupportedOperationException("this world backend has only one store");

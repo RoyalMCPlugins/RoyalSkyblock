@@ -76,6 +76,8 @@ levels, bank, and menus).
   its own `SlimeLoader`s, so no ASP companion plugin is required. Changing the setting doesn't move the
   worlds. Restart with the new one, then run `/is admin worlds copy file-to-mysql` (or `mysql-to-file`)
   before anyone joins: it copies island and Garden worlds, checks each copy and leaves the originals.
+  Worlds the other store has already are left alone; `overwrite` at the end replaces them (what the
+  database had goes to the island trash). Do that only with every other server on that database stopped.
   While worlds are missing from the database the log says so at startup.
 
 ### Several servers, one database

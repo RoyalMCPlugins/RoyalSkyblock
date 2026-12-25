@@ -4,6 +4,8 @@ import com.infernalsuite.asp.api.exceptions.UnknownWorldException;
 import com.infernalsuite.asp.api.loaders.SlimeLoader;
 import com.mystipixel.royalskyblock.world.IslandWorldService.CopyResult;
 
+import org.jetbrains.annotations.Nullable;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,6 +14,9 @@ import java.util.function.Predicate;
 
 /** Copies worlds between the files and the database, for a server that changes {@code world.slime-data-source}. */
 public final class WorldCopy {
+
+    // after this many it is the store that has the problem, not the worlds
+    private static final int MAX_FAILED = 20;
 
     private WorldCopy() {
     }
@@ -25,41 +30,56 @@ public final class WorldCopy {
         int same = 0;
         List<String> different = new ArrayList<>();
         List<String> open = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
         for (String name : from.listWorlds()) {
             if (loaded.test(name)) {
                 open.add(name);
                 continue;
             }
-            byte[] world;
             try {
-                world = from.readWorld(name);
+                byte[] world = from.readWorld(name);
+                if (put(world, name, toMysql ? null : files, mysql, overwrite)) {
+                    copied++;
+                } else if (Arrays.equals(world, read(to, name))) {
+                    same++;
+                } else {
+                    different.add(name);
+                }
             } catch (UnknownWorldException deletedMeanwhile) {
-                continue;
-            }
-            boolean written;
-            if (overwrite) {
-                written = !to.worldExists(name) || !Arrays.equals(world, read(to, name));
-                if (written) {
-                    to.saveWorld(name, world);
+                // nothing to copy any more
+            } catch (IOException e) {
+                // one that is too large for the database, say, doesn't keep the others back
+                Throwable why = e.getCause() == null ? e : e.getCause();
+                failed.add(name + " (" + why.getMessage() + ")");
+                if (failed.size() == MAX_FAILED) {
+                    throw new IOException(MAX_FAILED + " worlds could not be copied, the last one: " + failed.getLast(), e);
                 }
-            } else {
-                written = toMysql ? mysql.addWorld(name, world) : !files.worldExists(name);
-                if (written && !toMysql) {
-                    files.saveWorld(name, world);
-                }
-            }
-            if (written && !Arrays.equals(world, read(to, name))) {
-                throw new IOException("the copy of '" + name + "' is not the same as the original");
-            }
-            if (written) {
-                copied++;
-            } else if (Arrays.equals(world, read(to, name))) {
-                same++;
-            } else {
-                different.add(name);
             }
         }
-        return new CopyResult(copied, same, different, open);
+        return new CopyResult(copied, same, different, open, failed);
+    }
+
+    // Returns whether it was written. Goes into the files if there are any given, otherwise into the database.
+    private static boolean put(byte[] world, String name, @Nullable RsbFileLoader files, RsbMysqlLoader mysql,
+                               boolean overwrite) throws IOException {
+        SlimeLoader to = files != null ? files : mysql;
+        if (to.worldExists(name)) {
+            if (!overwrite || Arrays.equals(world, read(to, name))) {
+                return false;
+            }
+            if (files == null) {
+                mysql.archive(name, name + "-" + System.currentTimeMillis() + ".slime");
+            }
+            to.saveWorld(name, world);
+        } else if (files != null) {
+            files.saveWorld(name, world);
+        } else if (!mysql.addWorld(name, world)) {
+            return false;                              // another server was faster
+        }
+        if (!Arrays.equals(world, read(to, name))) {
+            throw new IOException("the copy is not the same as the original");
+        }
+        return true;
     }
 
     private static byte[] read(SlimeLoader loader, String name) throws IOException {
