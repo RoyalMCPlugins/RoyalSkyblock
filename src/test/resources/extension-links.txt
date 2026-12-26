@@ -41,6 +41,7 @@ api/ProfileSwitchEvent getTo ()Ljava/util/UUID;
 api/ProfileSwitchEvent isJoin ()Z
 api/RoyalSkyblockApi activeProfileId (Ljava/util/UUID;)Ljava/util/UUID;
 api/RoyalSkyblockApi featureBlocked (Ljava/util/UUID;Ljava/lang/String;)Z
+api/RoyalSkyblockApi islandMayTake (Lorg/bukkit/entity/Item;)Z
 api/RoyalSkyblockApi profileGamemode (Ljava/util/UUID;)Ljava/lang/String;
 currency/Cost <init> (Ljava/lang/String;D)V
 currency/Cost amount ()D
