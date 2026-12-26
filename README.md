@@ -254,6 +254,9 @@ Coins paid by rewards are incoming with no counterparty: `level-reward` for isla
 `perk-reward` for the unlock commands of a tier or perk. The amount is what the player's Vault balance gained while
 the reward ran, so a command that pays later is not seen.
 
+With an EconGuard newer than 2026.52.1 each row also says which profile the money was on: the account's profile for the
+bank, the player's active one for the rest. An older EconGuard gets the same rows without it.
+
 A failed report never fails the bank action or the purchase.
 
 ## Adding RoyalSkyblock to a server that already has players

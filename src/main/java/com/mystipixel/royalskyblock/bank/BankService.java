@@ -4,6 +4,7 @@ import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.BankMutation;
 import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.data.BankOutcome;
+import com.mystipixel.royalskyblock.hooks.EcoProfileBridge;
 import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import com.mystipixel.royalskyblock.message.Reason;
@@ -102,6 +103,11 @@ public final class BankService {
 
     public static String coopId(UUID coopProfile) {
         return "c:" + coopProfile;
+    }
+
+    /** The profile an account belongs to. */
+    static UUID profileOf(String accountId) {
+        return UUID.fromString(accountId.split(":")[1]);
     }
 
     /**
@@ -409,41 +415,38 @@ public final class BankService {
             }
             return -1;
         }
-        reportPayout(purse, amount, owner, ownerName);
+        reportPayout(purse, amount, owner, ownerName, profileOf(id));
         return amount;
     }
 
     /**
-     * Move the purse a player had on a profile they are no longer on to {@code to}. Only an economy with a
+     * Move the purse {@code owner} had on {@code from}, a profile they are no longer on, to {@code to}. Only an economy with a
      * purse per profile has one; with any other the player still has all their money. Returns the amount
      * moved, or -1 if it couldn't be moved (it is still where it was).
      */
-    public double payOutPurse(Player to, UUID shadow) {
-        return payOutPurse(to, shadow, to.getUniqueId(), to.getName());
-    }
-
-    /** As above, for a purse that belonged to {@code owner}. */
-    public double payOutPurse(Player to, UUID shadow, UUID owner, @Nullable String ownerName) {
+    public double payOutPurse(Player to, UUID from, UUID owner, @Nullable String ownerName) {
         if (pursesUnreachable()) {
             return -1;
         }
         if (vault == null || !vault.isReady() || !vault.perProfile()) {
             return 0;
         }
+        UUID shadow = EcoProfileBridge.shadowUuid(owner, from);
         double[] moved = {-1};
         plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
         if (moved[0] > 0) {
-            reportPayout(to, moved[0], owner, ownerName);
+            reportPayout(to, moved[0], owner, ownerName, from);
         }
         return moved[0];
     }
 
     // their own money back is not income; someone else's is
-    private void reportPayout(Player to, double amount, UUID owner, @Nullable String ownerName) {
+    private void reportPayout(Player to, double amount, UUID owner, @Nullable String ownerName, UUID from) {
+        UUID now = plugin.profiles().loadedActiveProfileId(to.getUniqueId());
         if (owner.equals(to.getUniqueId())) {
-            audit.paidOut(to.getUniqueId(), to.getName(), amount);
+            audit.paidOut(to.getUniqueId(), to.getName(), amount, now);
         } else {
-            audit.claimed(to.getUniqueId(), to.getName(), amount, owner, ownerName);
+            audit.claimed(to.getUniqueId(), to.getName(), amount, owner, ownerName, now, from);
         }
     }
 

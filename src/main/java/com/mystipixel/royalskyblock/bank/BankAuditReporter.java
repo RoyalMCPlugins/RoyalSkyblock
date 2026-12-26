@@ -29,26 +29,28 @@ final class BankAuditReporter {
     void deposited(String accountId, UUID player, String name, double amount, double balanceAfter) {
         if (isCoop(accountId)) {
             coopContributions.deposited(accountId, player, name, amount);
-            report(player, name, "coop-deposited", amount, balanceAfter, false, null, null);
+            report(player, name, "coop-deposited", amount, balanceAfter, false, profileOf(accountId));
         } else {
-            report(player, name, "deposited", amount, balanceAfter, false, null, null);
+            report(player, name, "deposited", amount, balanceAfter, false, profileOf(accountId));
         }
     }
 
     void withdrew(String accountId, UUID player, String name, double amount, double balanceBefore) {
         if (!isCoop(accountId)) {
-            report(player, name, "withdrew", amount, balanceBefore - amount, false, null, null);
+            report(player, name, "withdrew", amount, balanceBefore - amount, false, profileOf(accountId));
             return;
         }
+        UUID profile = profileOf(accountId);
         double balance = balanceBefore;
         for (CoopContributions.Share share : coopContributions.withdrawn(accountId, player, amount)) {
             double after = balance - share.amount();
             if (player.equals(share.depositor())) {
-                report(player, name, "coop-withdrew", share.amount(), after, false, null, null);
+                report(player, name, "coop-withdrew", share.amount(), after, false, profile);
             } else if (share.depositor() != null) {
-                report(player, name, "coop-received", share.amount(), after, true, share.depositor(), share.depositorName());
+                report(player, name, "coop-received", share.amount(), after, true, share.depositor(), share.depositorName(),
+                        profile, profile);
             } else {
-                report(player, name, "coop-withdrew-untracked", share.amount(), after, true, null, null);
+                report(player, name, "coop-withdrew-untracked", share.amount(), after, true, profile);
             }
             balance = after;
         }
@@ -59,18 +61,19 @@ final class BankAuditReporter {
     void upgraded(String accountId, UUID player, String name, double cost, double balanceAfter) {
         if (cost > 0) {
             report(player, name, isCoop(accountId) ? "coop-upgraded" : "upgraded", cost, balanceAfter, false,
-                    null, null);
+                    profileOf(accountId));
         }
     }
 
-    // a member's own personal balance paid back to them after leaving a coop
-    void paidOut(UUID player, String name, double amount) {
-        report(player, name, "payout", amount, 0.0, false, null, null);
+    // a member's own personal balance paid back to them after leaving a coop, on the profile they are on now
+    void paidOut(UUID player, String name, double amount, @Nullable UUID to) {
+        report(player, name, "payout", amount, 0.0, false, to);
     }
 
     // what a former coop member left behind, now claimed by someone else
-    void claimed(UUID player, String name, double amount, UUID former, @Nullable String formerName) {
-        report(player, name, "coop-claimed", amount, 0.0, true, former, formerName);
+    void claimed(UUID player, String name, double amount, UUID former, @Nullable String formerName,
+                 @Nullable UUID to, UUID coop) {
+        report(player, name, "coop-claimed", amount, 0.0, true, former, formerName, to, coop);
     }
 
     // staff put the account at another balance; money that appears is incoming from no one
@@ -81,24 +84,36 @@ final class BankAuditReporter {
                 coopContributions.withdrawn(accountId, null, -change);
             }
         } else if (change != 0) {
-            report(player, name, "admin-set", Math.abs(change), balanceAfter, change > 0, null, null);
+            report(player, name, "admin-set", Math.abs(change), balanceAfter, change > 0,
+                    profileOf(accountId));
         }
     }
 
     // Coop interest belongs to no member yet; it is reported (incoming, no counterparty) when withdrawn.
     void interest(String accountId, UUID player, String name, double amount, double balanceAfter) {
         if (!isCoop(accountId)) {
-            report(player, name, "interest", amount, balanceAfter, true, null, null);
+            report(player, name, "interest", amount, balanceAfter, true, profileOf(accountId));
         }
     }
 
     private void report(UUID player, String name, String action, double amount, double balanceAfter, boolean incoming,
-                        @Nullable UUID counterparty, @Nullable String counterpartyName) {
+                        @Nullable UUID profile) {
+        report(player, name, action, amount, balanceAfter, incoming, null, null, profile, null);
+    }
+
+    private void report(UUID player, String name, String action, double amount, double balanceAfter, boolean incoming,
+                        @Nullable UUID counterparty, @Nullable String counterpartyName, @Nullable UUID profile,
+                        @Nullable UUID counterpartyProfile) {
         try {
-            sink.record(player, name, action, amount, balanceAfter, incoming, counterparty, counterpartyName);
+            sink.record(player, name, action, amount, balanceAfter, incoming, counterparty, counterpartyName,
+                    profile, counterpartyProfile);
         } catch (RuntimeException e) {
             logger.log(Level.WARNING, "Could not report bank action '" + action + "' for " + name, e);
         }
+    }
+
+    private static UUID profileOf(String accountId) {
+        return BankService.profileOf(accountId);
     }
 
     private static boolean isCoop(String accountId) {

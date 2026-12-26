@@ -27,6 +27,9 @@ public final class EcoPlayerValues implements PlayerValues {
 
     private static final String OWN_NAMESPACE = "royalskyblock";
 
+    // what a plugin reads under the player's own id whatever profile they are on: moving it would only lose it there
+    private static final Set<String> ACCOUNT_KEYS = Set.of("ecominions:placed_minions");
+
     private final EcoStore store;
     private final Method readAll;
     private final Method compute;
@@ -166,7 +169,7 @@ public final class EcoPlayerValues implements PlayerValues {
     private static Map<String, PersistentDataKey<?>> byName() {
         Map<String, PersistentDataKey<?>> out = new HashMap<>();
         for (PersistentDataKey<?> key : PersistentDataKey.values()) {
-            if (!OWN_NAMESPACE.equals(key.getKey().getNamespace())) {
+            if (!OWN_NAMESPACE.equals(key.getKey().getNamespace()) && !ACCOUNT_KEYS.contains(key.getKey().toString())) {
                 out.put(key.getKey().toString(), key);
             }
         }
