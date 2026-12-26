@@ -143,7 +143,7 @@ messages:
     # Login refused: the server the player just left (shared database) hasn't finished saving them.
     still-saving: "&cServer &e%server%&c is still saving your data. Try again in a few seconds."
     # what they carried while the server ran without RoyalSkyblock
-    items-aside: "&eYou have your profile's inventory back. &7%count% item stack(s) you carried in the meantime were put aside: ask the staff for them."
+    items-aside: "&eYou have your profile's inventory back. &7What you carried here before, %count% item stack(s), was put aside: ask the staff for it."
     # Login refused or player kicked: their saved profile couldn't be read from the database.
     load-failed: "&cYour island data couldn't be loaded right now. Nothing was changed: try again in a minute."
     line: "&8» &e%name% &7(%gamemode%)%active% &8- &7island: %has_island%"

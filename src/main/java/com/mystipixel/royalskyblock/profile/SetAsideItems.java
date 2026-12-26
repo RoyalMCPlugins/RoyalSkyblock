@@ -25,7 +25,10 @@ import java.util.function.ToIntFunction;
  * first, for staff to look at and hand over.
  *
  * <p>Every second each player's play time is noted on the player, in the same file as their inventory. A play time
- * well past the note at join means they played without the plugin. A crash rolls both back together. Main thread.
+ * well past the note at join means they played without the plugin. A crash rolls both back together.
+ *
+ * <p>Several servers, each with its own player files: what a player carried on one of them from before this plugin is
+ * found by their last visit there, which was before they had any profile. Main thread.
  */
 public final class SetAsideItems {
 
@@ -75,8 +78,22 @@ public final class SetAsideItems {
         away.remove(player);
     }
 
-    boolean waiting(UUID player) {
-        return away.contains(player);
+    /**
+     * Whether what they carry has to be stored before a profile is loaded over it.
+     *
+     * @param profileSince when they got their first profile, in epoch milliseconds; 0 if that isn't known
+     */
+    boolean waiting(Player player, long profileSince) {
+        if (!player.getPersistentDataContainer().has(notedKey, PersistentDataType.INTEGER)
+                && lastHereBefore(player.getLastPlayed(), profileSince)) {
+            away.add(player.getUniqueId());
+        }
+        return away.contains(player.getUniqueId());
+    }
+
+    // lastPlayed: when this server last saved them, 0 if they were never here
+    static boolean lastHereBefore(long lastPlayed, long profileSince) {
+        return lastPlayed > 0 && lastPlayed < profileSince;
     }
 
     /**

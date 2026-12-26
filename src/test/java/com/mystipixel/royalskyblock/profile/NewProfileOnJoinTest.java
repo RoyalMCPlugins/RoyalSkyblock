@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -178,6 +179,29 @@ class NewProfileOnJoinTest {
         verify(state, times(stored ? 1 : 0)).load(eq(player), eq(solo.id()), any());
         verify(player, times(stored ? 1 : 0)).saveData();
         assertEquals(!stored, profiles.refused(PLAYER));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,1000,true", "false,1000,true", "true,3000,false", "false,3000,false", "true,0,false"})
+    void theirFirstVisitToAnotherServerStoresWhatThatServerStillHad(boolean preload, long lastHere, boolean stored) {
+        Profile solo = new Profile(UUID.randomUUID(), PLAYER, "Apple", Gamemode.SOLO, 2000);
+        solo.putMember(new ProfileMember(PLAYER, "Alex", IslandRole.OWNER, 2000));
+        when(storage.getProfilesByOwner(PLAYER)).thenReturn(List.of(solo));
+        when(storage.getActiveProfile(PLAYER)).thenReturn(solo.id());
+        when(player.getLastPlayed()).thenReturn(lastHere);
+        ItemStack bread = mock(ItemStack.class);
+        when(bread.getAmount()).thenReturn(3);
+        ProfileData row = ProfileData.fresh();
+        when(state.savedData(any(), eq(PLAYER))).thenReturn(null);
+        when(state.carried(player)).thenReturn(List.of(bread));
+        when(state.leftoverRow(List.of(bread))).thenReturn(row);
+        when(state.rows().saveNow(SetAsideItems.id(PLAYER, 0), PLAYER, row)).thenReturn(true);
+
+        join(preload);
+
+        verify(state.rows(), times(stored ? 1 : 0)).saveNow(SetAsideItems.id(PLAYER, 0), PLAYER, row);
+        verify(state).load(eq(player), eq(solo.id()), any());
+        assertFalse(profiles.refused(PLAYER));
     }
 
     private void join(boolean preload) {

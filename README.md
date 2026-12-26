@@ -265,6 +265,11 @@ If eco keeps its data in a shared database, nothing moves unless you set the opt
 join**, because it only happens for a player's very first profile. And only when no server without RoyalSkyblock uses
 that database, since players would be at zero there afterwards.
 
+With several servers that each had their own player files, a player's first profile takes over what they carry on the
+server they join first. What they still have on another one is put aside at their first join there, for staff to see and
+hand over with `/is admin items <player>`. Add RoyalSkyblock to all of them at the same time: a server that players
+visit without it, after they got a profile, can't tell. Back up the player files first.
+
 Because everything is kept per profile, **starting the server without RoyalSkyblock shows zero coins and levels** in
 the eco plugins. Nothing is lost: with RoyalSkyblock back, the profiles are as they were. What players earn in between
 stays stored under the player and does not reach a profile.
