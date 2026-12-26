@@ -160,6 +160,7 @@ public final class EcoTakeOver {
         Set<String> known = eco.keys();
         Map<String, PlayerValues.Value> own = eco.stored(player);
         boolean all = true;
+        Map<String, TakeOver.Moved> moved = new LinkedHashMap<>(record.moved());
         for (Map.Entry<String, TakeOver.Moved> value : record.moved().entrySet()) {
             String key = value.getKey();
             if (!known.contains(key) || value.getValue().local() && !record.server().equals(server)) {
@@ -183,6 +184,7 @@ public final class EcoTakeOver {
             if (there.text().equals(value.getValue().text())) {
                 all = false;
             } else {
+                moved.put(value.getKey(), new TakeOver.Moved(value.getValue().text(), value.getValue().local(), true));
                 logger.warning(value.getKey() + " of " + player + " changed under their own id while it was moved to"
                         + " their first profile. The profile has what was there before; " + there.raw()
                         + " is left under their own id.");
@@ -190,11 +192,11 @@ public final class EcoTakeOver {
         }
         eco.forget(player);
         if (all) {
-            storage.finishTakeOver(player);
+            storage.updateTakeOver(new TakeOver(player, record.profile(), record.server(), moved, record.plugins(), true));
         }
     }
 
-    private static String plugin(String key) {
+    static String plugin(String key) {
         return key.substring(0, key.indexOf(':'));
     }
 }

@@ -30,99 +30,11 @@ import static org.mockito.Mockito.when;
 class EcoTakeOverTest {
 
     private static final UUID PLAYER = UUID.randomUUID();
-    private static final String COINS = "ecobits:coins";
-    private static final String LEVEL = "ecoskills:mining";
-    private static final String LOCAL = "ecocrates:local_keys";
+    private static final String COINS = PretendEco.COINS;
+    private static final String LEVEL = PretendEco.LEVEL;
+    private static final String LOCAL = PretendEco.LOCAL;
 
-    // a crash: nothing after it runs, and nothing may catch it
-    private static final class Crash extends Error {
-    }
-
-    // eco's database. Writes are there at once, as after a wait, unless told otherwise.
-    private static final class Database implements PlayerValues {
-        final Map<UUID, Map<String, Object>> rows = new HashMap<>();
-        final Set<String> keys = new HashSet<>(Set.of(COINS, LEVEL, LOCAL));
-        final Set<String> drops = new HashSet<>();   // writes eco gives up on
-        int crashAfter = Integer.MAX_VALUE;
-        int steps;
-        boolean readsFail;
-        boolean slow;
-        int settleFails;   // for a profile's data only
-        Runnable onRead = () -> { };
-
-        private void step() {
-            if (steps++ >= crashAfter) {
-                throw new Crash();
-            }
-        }
-
-        Object of(UUID id, String key) {
-            return rows.getOrDefault(id, Map.of()).getOrDefault(key, 0);
-        }
-
-        void put(UUID id, String key, Object value) {
-            rows.computeIfAbsent(id, x -> new TreeMap<>()).put(key, value);
-        }
-
-        @Override
-        public Set<String> keys() {
-            return keys;
-        }
-
-        @Override
-        public boolean local(String key) {
-            return key.equals(LOCAL);
-        }
-
-        @Override
-        public Map<String, Value> stored(UUID id) throws Exception {
-            step();
-            onRead.run();
-            if (readsFail) {
-                throw new java.sql.SQLException("down");
-            }
-            Map<String, Value> out = new TreeMap<>();
-            rows.getOrDefault(id, Map.of()).forEach((key, value) -> {
-                if (keys.contains(key) && !ValueText.of(value).equals("n0")) {
-                    out.put(key, new Value(value, ValueText.of(value)));
-                }
-            });
-            return out;
-        }
-
-        @Override
-        public void write(UUID id, String key, Object value) {
-            step();
-            if (!drops.contains(key)) {
-                put(id, key, value);
-            }
-        }
-
-        @Override
-        public void empty(UUID id, String key, String text) {
-            step();
-            if (ValueText.of(of(id, key)).equals(text)) {
-                put(id, key, 0);
-            }
-        }
-
-        @Override
-        public boolean settle(UUID id, Duration max) {
-            step();
-            return !slow && (id.equals(PLAYER) || settleFails-- <= 0);
-        }
-
-        @Override
-        public void finishEcoMigration(UUID player) {
-            step();
-        }
-
-        @Override
-        public void forget(UUID id) {
-        }
-    }
-
-    private final Database eco = new Database();
+    private final PretendEco eco = new PretendEco();
     private final Storage storage = mock(Storage.class);
     private final Map<UUID, TakeOver> records = new HashMap<>();
     private final List<UUID> ready = new ArrayList<>();
@@ -130,6 +42,7 @@ class EcoTakeOverTest {
 
     @BeforeEach
     void setUp() {
+        eco.lateFor = id -> !id.equals(PLAYER);
         when(storage.findTakeOver(any())).thenAnswer(call -> records.get(call.<UUID>getArgument(0)));
         when(storage.addTakeOver(any())).thenAnswer(call -> {
             eco.step();
@@ -139,9 +52,9 @@ class EcoTakeOverTest {
         });
         org.mockito.Mockito.doAnswer(call -> {
             eco.step();
-            return records.computeIfPresent(call.getArgument(0), (id, r) ->
-                    new TakeOver(id, r.profile(), r.server(), r.moved(), r.plugins(), true));
-        }).when(storage).finishTakeOver(any());
+            TakeOver changed = call.getArgument(0);
+            return records.replace(changed.player(), changed);
+        }).when(storage).updateTakeOver(any());
         eco.put(PLAYER, COINS, 100.0);
         eco.put(PLAYER, LEVEL, 7);
     }
@@ -184,7 +97,7 @@ class EcoTakeOverTest {
             eco.put(PLAYER, LEVEL, 7);
             eco.steps = 0;
             eco.crashAfter = step;
-            assertThrows(Crash.class, () -> login("a", true));
+            assertThrows(PretendEco.Crash.class, () -> login("a", true));
             if (!records.containsKey(PLAYER)) {
                 assertEquals(100.0, eco.of(PLAYER, COINS), "nothing is taken before the record, step " + step);
             }
@@ -249,6 +162,8 @@ class EcoTakeOverTest {
         assertEquals(150.0, eco.of(PLAYER, COINS));
         assertEquals(0, eco.of(PLAYER, LEVEL));
         assertTrue(records.get(PLAYER).done());
+        assertTrue(records.get(PLAYER).moved().get(COINS).left());
+        assertFalse(records.get(PLAYER).moved().get(LEVEL).left());
     }
 
     @Test

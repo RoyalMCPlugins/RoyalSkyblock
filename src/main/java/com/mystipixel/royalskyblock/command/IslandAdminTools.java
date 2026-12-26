@@ -34,12 +34,12 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * {@code /is admin info|tp|delete|transfer|bank|items <player>}: staff tools for a player's active profile, online or
+ * {@code /is admin info|tp|delete|transfer|bank|items|ecodata <player>}: staff tools for a player's active profile, online or
  * not. Every change is written to the console with who made it. The caller has checked the permission.
  */
 final class IslandAdminTools {
 
-    static final List<String> ACTIONS = List.of("info", "tp", "delete", "transfer", "bank", "items");
+    static final List<String> ACTIONS = List.of("info", "tp", "delete", "transfer", "bank", "items", "ecodata");
 
     private static final int LEDGER_LINES = 10;
     private static final int ITEM_LINES = 40;
@@ -70,6 +70,7 @@ final class IslandAdminTools {
                 case "transfer" -> "admin.tools.usage-transfer";
                 case "bank" -> "admin.tools.usage-bank";
                 case "items" -> "admin.tools.usage-items";
+                case "ecodata" -> "admin.ecodata.usage";
                 default -> "admin.tools.usage-info";
             });
             return;
@@ -105,6 +106,8 @@ final class IslandAdminTools {
             case "transfer" -> transfer(sender, target, rest);
             case "bank" -> bank(sender, target, rest);
             case "items" -> items(sender, target, rest);
+            case "ecodata" -> new EcoDataTool(plugin, onMain, errorText)
+                    .run(sender, target.player().getUniqueId(), target.name(), rest);
             default -> throw new IllegalArgumentException(action);
         }
     }

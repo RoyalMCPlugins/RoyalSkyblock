@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.mystipixel.royalcommon.storage.Dialect;
@@ -53,7 +54,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 10;
+    static final int SCHEMA_VERSION = 11;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -181,6 +182,9 @@ public final class SqlStorage implements Storage {
             }
             if (from < 10) {
                 createBankReferenceTable(c);
+            }
+            if (from < 11) {
+                createEcoMoveTable(c);
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -370,6 +374,18 @@ public final class SqlStorage implements Storage {
                     + id + ", server_id " + (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL, moved " + text
                     + ", plugins " + text + ", done " + (mysql() ? "INT" : "INTEGER") + " NOT NULL DEFAULT 0"
                     + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
+        }
+    }
+
+    // see EcoMove
+    private void createEcoMoveTable(Connection c) throws SQLException {
+        String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String server = (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS eco_moves (player_uuid " + id + " PRIMARY KEY, profile_id " + id
+                    + ", server_id " + server + ", writer_id " + server + ", steps "
+                    + (mysql() ? "MEDIUMTEXT" : "TEXT") + " NOT NULL, updated_at " + (mysql() ? "BIGINT" : "INTEGER")
+                    + " NOT NULL)");
         }
     }
 
@@ -1277,13 +1293,58 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
-    public void finishTakeOver(UUID player) {
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement st = c.prepareStatement("UPDATE eco_take_overs SET done = 1 WHERE player_uuid = ?")) {
-            st.setString(1, player.toString());
+    public void updateTakeOver(TakeOver takeOver) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "UPDATE eco_take_overs SET moved = ?, plugins = ?, done = ? WHERE player_uuid = ?")) {
+            bind(st, takeOver.movedText(), takeOver.pluginsText(), takeOver.done() ? 1L : 0L, takeOver.player());
             st.executeUpdate();
         } catch (SQLException e) {
-            throw new StorageException("Could not finish what the first profile of " + player + " took over", e);
+            throw new StorageException("Could not update what the first profile of " + takeOver.player()
+                    + " took over", e);
+        }
+    }
+
+    @Override
+    public @Nullable EcoMove findEcoMove(UUID player) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT profile_id, server_id, writer_id, steps, updated_at FROM eco_moves WHERE player_uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? EcoMove.read(player, UUID.fromString(rs.getString("profile_id")),
+                        rs.getString("server_id"), rs.getString("writer_id"), rs.getString("steps"), rs.getLong("updated_at")) : null;
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not load the eco data on its way for " + player, e);
+        }
+    }
+
+    @Override
+    public boolean saveEcoMove(EcoMove move, @Nullable EcoMove was) {
+        String sql = was == null ? (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE") + " INTO eco_moves"
+                + " (profile_id, server_id, writer_id, steps, updated_at, player_uuid) VALUES (?,?,?,?,?,?)"
+                : "UPDATE eco_moves SET profile_id = ?, server_id = ?, writer_id = ?, steps = ?, updated_at = ?"
+                + " WHERE player_uuid = ? AND updated_at = ?";
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            if (was == null) {
+                bind(st, move.profile(), move.server(), move.writer(), move.stepsText(), move.at(), move.player());
+            } else {
+                bind(st, move.profile(), move.server(), move.writer(), move.stepsText(), move.at(), move.player(),
+                        was.at());
+            }
+            return st.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new StorageException("Could not store the eco data on its way for " + move.player(), e);
+        }
+    }
+
+    @Override
+    public boolean deleteEcoMove(EcoMove was) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "DELETE FROM eco_moves WHERE player_uuid = ? AND updated_at = ?")) {
+            bind(st, was.player(), was.at());
+            return st.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new StorageException("Could not delete the eco data on its way for " + was.player(), e);
         }
     }
 
