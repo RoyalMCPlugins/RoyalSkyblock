@@ -11,6 +11,7 @@ import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.junit.jupiter.api.AfterEach;
@@ -939,9 +940,28 @@ class SqlStorageSharedTest {
         TakeOver second = new TakeOver(player, UUID.randomUUID(), "b", java.util.Map.of(), java.util.Set.of(), true);
         assertEquals(first, a.addTakeOver(first));
         assertEquals(first, b.addTakeOver(second));
-        b.finishTakeOver(player);
-        assertTrue(a.findTakeOver(player).done());
-        assertEquals(first.moved(), a.findTakeOver(player).moved());
+        TakeOver done = new TakeOver(player, first.profile(), "a", java.util.Map.of("ecobits:coins",
+                new TakeOver.Moved("n10.5", false, true)), java.util.Set.of("ecobits", "ecopets"), true);
+        b.updateTakeOver(done);
+        assertEquals(done, a.findTakeOver(player));
+    }
+
+    @Test
+    void ecoDataOnItsWayIsReplacedAndDeleted() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(null, a.findEcoMove(player));
+        EcoMove wanted = new EcoMove(player, UUID.randomUUID(), "a", java.util.Map.of("ecobits:coins",
+                new EcoMove.Step(EcoMove.State.WANTED, EcoMove.Mode.ADD, "", "0", "", "")), 5);
+        a.saveEcoMove(wanted);
+        assertEquals(wanted, b.findEcoMove(player));
+        EcoMove writing = new EcoMove(player, wanted.profile(), "a", java.util.Map.of("ecobits:coins",
+                new EcoMove.Step(EcoMove.State.WRITING, EcoMove.Mode.ADD, "n10.5", "0", "n1", "n11.5")), 6);
+        b.saveEcoMove(writing);
+        assertEquals(writing, a.findEcoMove(player));
+        a.deleteEcoMove(player);
+        assertEquals(null, b.findEcoMove(player));
     }
 
     @Test

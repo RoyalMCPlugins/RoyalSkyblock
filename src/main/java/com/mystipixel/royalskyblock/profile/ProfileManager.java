@@ -18,6 +18,7 @@ import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.network.PlayerSwitches;
+import com.mystipixel.royalskyblock.takeover.EcoMoves;
 import com.mystipixel.royalskyblock.takeover.EcoTakeOver;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
@@ -29,6 +30,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -87,6 +89,7 @@ public final class ProfileManager {
     }
 
     private @Nullable EcoTakeOver takeOver;
+    private @Nullable EcoMoves ecoMoves;
     // players logging in for the first time whose old eco data is already on the profile they are about to get
     private final Map<UUID, UUID> prepared = new ConcurrentHashMap<>();
 
@@ -554,6 +557,16 @@ public final class ProfileManager {
         this.takeOver = takeOver;
     }
 
+    /** As {@link #setTakeOver}. */
+    public void setEcoMoves(@Nullable EcoMoves ecoMoves) {
+        this.ecoMoves = ecoMoves;
+    }
+
+    /** Moves eco data that turns up later; null when eco doesn't resolve profiles itself. */
+    public @Nullable EcoMoves ecoMoves() {
+        return ecoMoves;
+    }
+
     public @Nullable Profile getActiveProfile(Player player) {
         return getProfile(getActiveProfileId(player.getUniqueId()));
     }
@@ -582,6 +595,7 @@ public final class ProfileManager {
     // players this server has (or is about to have) marked ACTIVE in the hand-off table, each with the
     // generation of that session; a release checks it after its SQL, so no lock is held across database calls
     private final Map<UUID, Long> claimed = new ConcurrentHashMap<>();
+    private final Set<UUID> lostHolder = ConcurrentHashMap.newKeySet();   // taken from a server that went silent
     private final java.util.concurrent.atomic.AtomicLong sessions = new java.util.concurrent.atomic.AtomicLong();
     // players whose release (markSaved) failed; the heartbeat retries them
     private final Map<UUID, Long> releasing = new ConcurrentHashMap<>();
@@ -609,6 +623,7 @@ public final class ProfileManager {
         if (handoff == null) {
             return null;
         }
+        lostHolder.remove(uuid);
         try {
             PlayerHandoff.Result wait = handoff.awaitSaved(uuid, HANDOFF_WAIT);
             switch (wait.status()) {
@@ -617,8 +632,11 @@ public final class ProfileManager {
                             + " has not finished saving them yet.");
                     return wait.holder() != null ? wait.holder() : "?";
                 }
-                case STALE -> plugin.getLogger().warning("Previous server " + wait.holder() + " of " + uuid
-                        + " stopped heartbeating; loading what it last saved.");
+                case STALE -> {
+                    lostHolder.add(uuid);
+                    plugin.getLogger().warning("Previous server " + wait.holder() + " of " + uuid
+                            + " stopped heartbeating; loading what it last saved.");
+                }
                 default -> {
                 }
             }
@@ -698,6 +716,7 @@ public final class ProfileManager {
             UUID active = storedActive(uuid);
             Profile coop = joinedCoop(uuid, active, profiles, storage::findProfile);
             takeOverEcoData(uuid, active == null && profiles.isEmpty() && coop == null, moving);
+            moveEcoData(uuid, profiles, moving);
             ProfileData data = null;
             Island island = null;
             if (coop != null) {
@@ -760,6 +779,38 @@ public final class ProfileManager {
                 offlineActive.remove(uuid);
             }
         });
+    }
+
+    // eco data that turned up after the first profile, or that staff want moved
+    private void moveEcoData(UUID uuid, List<Profile> own, boolean moving) {
+        if (!moving) {
+            return;
+        }
+        if (ecoMoves == null) {
+            if (!plugin.eco().isResolverActive()) {
+                noteCopying(uuid);
+            }
+            return;
+        }
+        // only while nobody else has them: another server may still be saving the profile
+        boolean alone = plugin.network() != null || handoff() == null
+                || claimed.containsKey(uuid) && !lostHolder.contains(uuid);
+        if (own.isEmpty() || !alone || Bukkit.getPlayer(uuid) != null) {
+            return;
+        }
+        ecoMoves.beforeLogin(uuid, storage.findTakeOver(uuid), id -> own.stream()
+                .anyMatch(p -> p.id().equals(id) && p.gamemode() != Gamemode.IRONMAN));
+    }
+
+    // from now on what is under their own id can be a copy of a profile
+    private void noteCopying(UUID uuid) {
+        if (!(storage instanceof SqlStorage)) {
+            return;   // can't be asked without the eco that moving needs
+        }
+        TakeOver first = storage.findTakeOver(uuid);
+        if (first != null && !first.plugins().contains(EcoMoves.COPIED)) {
+            storage.updateTakeOver(first.withPlugins(Set.of(EcoMoves.COPIED)));
+        }
     }
 
     private boolean debug() {

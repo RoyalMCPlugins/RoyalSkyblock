@@ -250,7 +250,8 @@ profiles:
 
   # What players already have in eco when they get their very first profile (EcoBits coins, skills, pets,
   # jobs ...) moves to that profile, once, while they log in. Without this they would start at zero.
-  # Only with eco-resolver.
+  # Only with eco-resolver. A plugin that was off then follows when it is back. What this leaves behind:
+  # /is admin ecodata <player>
   #   auto  - yes, unless eco keeps its data in a shared database (data-handler mysql, mongodb ...), where a
   #           server without RoyalSkyblock may be using the same coins
   #   true  - yes, also with a shared database. Only if no server without RoyalSkyblock uses it, and set

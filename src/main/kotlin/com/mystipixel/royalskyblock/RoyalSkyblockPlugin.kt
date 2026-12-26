@@ -62,6 +62,7 @@ import com.mystipixel.royalskyblock.profile.SaveRotation
 import com.mystipixel.royalskyblock.simulation.AgeCropSimulator
 import com.mystipixel.royalskyblock.simulation.IslandScanner
 import com.mystipixel.royalskyblock.simulation.StackingPlantSimulator
+import com.mystipixel.royalskyblock.takeover.EcoMoves
 import com.mystipixel.royalskyblock.takeover.EcoTakeOver
 import com.mystipixel.royalskyblock.upgrade.UpgradeManager
 import com.mystipixel.royalskyblock.util.ReloadSafeTasks
@@ -362,7 +363,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.islandScanner = IslandScanner(this)
         this.profileManager = ProfileManager(this, store, stateService)
         if (ecoBridge!!.isResolverActive) {
-            profileManager!!.setTakeOver(ecoTakeOver(store))
+            setUpEcoTakeOver(store, profileManager!!)
         }
         if (conf().getBoolean("network.enabled", false)) {
             this.playerSwitches = PlayerSwitches.create(this)
@@ -996,12 +997,12 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
 
     fun foreignItems(): ForeignItemListener? = foreignItems
 
-    private fun ecoTakeOver(store: Storage): EcoTakeOver? {
+    private fun setUpEcoTakeOver(store: Storage, profiles: ProfileManager) {
         val values = EcoPlayerValues.of(server.pluginManager.getPlugin("eco"))
         if (values == null) {
             logger.warning("What players have in eco from before RoyalSkyblock can't be moved to their first profile " +
                 "with this eco version.")
-            return null
+            return
         }
         val setting = { conf().getString("profiles.take-over-eco-data", "auto")!!.lowercase() }
         if (values.shared() && setting() != "true" && setting() != "false") {
@@ -1010,13 +1011,16 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
                 "using them. If none does, set profiles.take-over-eco-data to true before players join: it only " +
                 "works for a player's very first profile. Set it to false to hide this.")
         }
-        return EcoTakeOver(values, store, {
+        val automatic = {
             when (setting()) {
                 "true" -> true
                 "false" -> false
                 else -> !values.shared()
             }
-        }, (store as? SqlStorage)?.serverId() ?: "", logger)
+        }
+        val serverId = (store as? SqlStorage)?.serverId() ?: ""
+        profiles.setTakeOver(EcoTakeOver(values, store, automatic, serverId, logger))
+        profiles.setEcoMoves(EcoMoves(values, store, automatic, serverId, logger))
     }
 
     fun ecoSlot(player: UUID): Int = ecoSlot.getOrDefault(player, 1)

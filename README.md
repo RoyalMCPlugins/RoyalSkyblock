@@ -196,6 +196,7 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
 | `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |
 | `/is admin items <player> [give]` | See or hand over what a player carried while the server ran without RoyalSkyblock |
+| `/is admin ecodata <player> [move <key\|all> [add\|replace]\|cancel]` | See or move eco data from before a player's profiles |
 | `/is admin testworld` | Diagnostic: ASP world round-trip |
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |
@@ -264,6 +265,12 @@ coins, skills, pets, jobs and so on): that moves to the profile once, while they
 If eco keeps its data in a shared database, nothing moves unless you set the option to `true`. Do that **before players
 join**, because it only happens for a player's very first profile. And only when no server without RoyalSkyblock uses
 that database, since players would be at zero there afterwards.
+
+If an eco plugin was missing on that first login, its data follows at the first login with the plugin back, unless the
+player already has something there on that profile. For everything else, such as players who already had profiles before
+this was added, `/is admin ecodata <player>` lists what is still under the player's own id next to what the profile has.
+`move <key|all>` at the end moves it to their oldest profile that isn't Ironman, when they next log in. Don't use it for
+what is only a copy: with `profiles.eco-resolver` off, a player's own data mirrors the profile they last played on.
 
 With several servers that each had their own player files, a player's first profile takes over what they carry on the
 server they join first. What they still have on another one is put aside at their first join there, for staff to see and

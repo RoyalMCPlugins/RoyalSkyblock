@@ -38,7 +38,7 @@ public record TakeOver(UUID player, UUID profile, String server, Map<String, Mov
         }
     }
 
-    TakeOver withPlugins(Set<String> more) {
+    public TakeOver withPlugins(Set<String> more) {
         Set<String> all = new TreeSet<>(plugins);
         all.addAll(more);
         return new TakeOver(player, profile, server, moved, all, done);
