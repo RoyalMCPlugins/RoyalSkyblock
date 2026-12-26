@@ -2875,9 +2875,8 @@ public final class ProfileManager {
                 plugin.messages().raw("bank.notes.coop-payout", "profile", name,
                         "player", text.former().isEmpty() ? player.getName() : text.former()),
                 former, text.former().isEmpty() ? player.getName() : text.former());
-        double purse = plugin.bank().payOutPurse(player,
-                com.mystipixel.royalskyblock.hooks.EcoProfileBridge.shadowUuid(former, from),
-                former, text.former().isEmpty() ? player.getName() : text.former());
+        double purse = plugin.bank().payOutPurse(player, from, former,
+                text.former().isEmpty() ? player.getName() : text.former());
         if (savings < 0 || purse < 0) {
             settled = false;
         }

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.logging.Logger;
@@ -18,18 +19,25 @@ class BankAuditReporterTest {
                  UUID counterparty, String counterpartyName) {
     }
 
+    private static final UUID SOLO = UUID.randomUUID();
+    private static final UUID COOP = UUID.randomUUID();
+
     private static final UUID STEVE = UUID.randomUUID();
     private static final UUID ALEX = UUID.randomUUID();
 
     private final List<Event> events = new ArrayList<>();
+    private final List<List<UUID>> profiles = new ArrayList<>();
     private final BankAuditReporter reporter = new BankAuditReporter(Logger.getLogger("BankAuditReporterTest"));
-    private final String personal = BankService.personalId(UUID.randomUUID(), STEVE);
-    private final String coop = BankService.coopId(UUID.randomUUID());
+    private final String personal = BankService.personalId(SOLO, STEVE);
+    private final String coop = BankService.coopId(COOP);
 
     @BeforeEach
     void setUp() {
-        reporter.setSink((uuid, username, action, amount, balanceAfter, incoming, counterparty, counterpartyName) ->
-                events.add(new Event(uuid, action, amount, balanceAfter, incoming, counterparty, counterpartyName)));
+        reporter.setSink((uuid, username, action, amount, balanceAfter, incoming, counterparty, counterpartyName,
+                          profile, counterpartyProfile) -> {
+            events.add(new Event(uuid, action, amount, balanceAfter, incoming, counterparty, counterpartyName));
+            profiles.add(Arrays.asList(profile, counterpartyProfile));
+        });
     }
 
     @Test
@@ -109,21 +117,35 @@ class BankAuditReporterTest {
 
     @Test
     void payoutAfterLeavingACoopIsNotIncoming() {
-        reporter.paidOut(STEVE, "Steve", 75.0);
+        reporter.paidOut(STEVE, "Steve", 75.0, SOLO);
 
         assertEquals(List.of(new Event(STEVE, "payout", 75.0, 0.0, false, null, null)), events);
     }
 
     @Test
     void whatAFormerMemberLeftIsIncomeFromThem() {
-        reporter.claimed(STEVE, "Steve", 75.0, ALEX, "Alex");
+        reporter.claimed(STEVE, "Steve", 75.0, ALEX, "Alex", SOLO, COOP);
 
         assertEquals(List.of(new Event(STEVE, "coop-claimed", 75.0, 0.0, true, ALEX, "Alex")), events);
     }
 
     @Test
+    void everyRowSaysWhichProfileTheMoneyWasOn() {
+        reporter.deposited(personal, STEVE, "Steve", 100.0, 100.0);
+        reporter.deposited(coop, ALEX, "Alex", 100.0, 100.0);
+        reporter.withdrew(coop, STEVE, "Steve", 40.0, 100.0);
+        reporter.interest(personal, STEVE, "Steve", 1.0, 101.0);
+        reporter.claimed(STEVE, "Steve", 75.0, ALEX, "Alex", SOLO, COOP);
+        reporter.paidOut(STEVE, "Steve", 75.0, null);
+
+        assertEquals(List.of(Arrays.asList(SOLO, null), Arrays.asList(COOP, null), List.of(COOP, COOP),
+                Arrays.asList(SOLO, null), List.of(SOLO, COOP), Arrays.asList(null, null)), profiles);
+    }
+
+    @Test
     void aThrowingSinkIsContained() {
-        reporter.setSink((uuid, username, action, amount, balanceAfter, incoming, counterparty, counterpartyName) -> {
+        reporter.setSink((uuid, username, action, amount, balanceAfter, incoming, counterparty, counterpartyName,
+                          profile, counterpartyProfile) -> {
             throw new IllegalStateException("ledger down");
         });
 
