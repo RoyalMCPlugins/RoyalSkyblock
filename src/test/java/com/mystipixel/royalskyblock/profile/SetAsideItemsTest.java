@@ -37,6 +37,14 @@ class SetAsideItemsTest {
     }
 
     @Test
+    void aServerThatLastSawThemBeforeTheirFirstProfileStillHasTheirOldThings() {
+        assertTrue(SetAsideItems.lastHereBefore(1000, 2000));
+        assertFalse(SetAsideItems.lastHereBefore(3000, 2000));   // was here with a profile
+        assertFalse(SetAsideItems.lastHereBefore(0, 2000));      // never here
+        assertFalse(SetAsideItems.lastHereBefore(1000, 0));
+    }
+
+    @Test
     void onlyPlayTimeTheNoteDoesNotKnowCounts() {
         assertFalse(SetAsideItems.playedWithout(null, 100_000));   // the first join since there is a note
         assertFalse(SetAsideItems.playedWithout(5000, 5020));

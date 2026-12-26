@@ -924,12 +924,22 @@ public final class ProfileManager {
             storage.setActiveProfile(uuid, active);
         }
         activeProfile.put(uuid, active);
-        loadOnJoin(player, active, null);
+        loadOnJoin(player, active, null, firstProfileAt(uuid, profiles, coop));
+    }
+
+    // when they got their first profile, as far as the ones they still have tell
+    private static long firstProfileAt(UUID player, List<Profile> own, @Nullable Profile coop) {
+        long first = own.stream().mapToLong(Profile::createdAt).min().orElse(Long.MAX_VALUE);
+        ProfileMember member = coop == null ? null : coop.member(player);
+        if (member != null) {
+            first = Math.min(first, member.joinedAt());
+        }
+        return first == Long.MAX_VALUE ? 0 : first;
     }
 
     // data: the profile's row if it was read already
-    private void loadOnJoin(Player player, UUID profile, @Nullable ProfileData data) {
-        if (setAside.waiting(player.getUniqueId())) {
+    private void loadOnJoin(Player player, UUID profile, @Nullable ProfileData data, long profileSince) {
+        if (setAside.waiting(player, profileSince)) {
             data = data != null ? data : state.savedData(profile, player.getUniqueId());
             setAside.store(player, data);
             data = data != null ? data : ProfileData.fresh();   // not asked again: from here on nothing may fail
@@ -947,7 +957,7 @@ public final class ProfileManager {
         activeProfile.put(uuid, created);
         prepared.remove(uuid);
         if (lastActive != null) {
-            loadOnJoin(player, created, ProfileData.fresh());
+            loadOnJoin(player, created, ProfileData.fresh(), 0);
             return;
         }
         setAside.forget(uuid);   // all they carry becomes the profile's
@@ -988,6 +998,7 @@ public final class ProfileManager {
             return;
         }
 
+        long since = firstProfileAt(uuid, profiles, ready.coop());
         UUID saved = ready.active();
         UUID active = saved;
         boolean activeValid = ready.coop() != null
@@ -996,11 +1007,11 @@ public final class ProfileManager {
             active = profiles.get(0).id();
             storage.setActiveProfile(uuid, active);
             activeProfile.put(uuid, active);
-            loadOnJoin(player, active, null);     // preloaded blob was for a different profile
+            loadOnJoin(player, active, null, since);   // preloaded blob was for a different profile
             return;
         }
         activeProfile.put(uuid, active);
-        loadOnJoin(player, active, ready.data());
+        loadOnJoin(player, active, ready.data(), since);
     }
 
     /**
