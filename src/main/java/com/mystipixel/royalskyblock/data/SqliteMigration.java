@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 
@@ -98,6 +99,7 @@ public final class SqliteMigration {
             members = profileCounts[1];
             active = copyActiveProfiles(c);
             copyTakeOvers(c);
+            copyEcoMoves(c);
             data = copyProfileData(c);
             pending = copyPending(c);
             int[] bankCounts = copyBank(c);
@@ -300,6 +302,19 @@ public final class SqliteMigration {
                         UUID.fromString(rs.getString("profile_id")), "", rs.getString("moved"),   // no servers there
                         rs.getString("plugins"), rs.getInt("done") != 0);
                 target.addTakeOver(takeOver);
+            }
+        }
+    }
+
+    private void copyEcoMoves(Connection c) throws SQLException {
+        if (columnsOf(c, "eco_moves").isEmpty()) {
+            return;
+        }
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT * FROM eco_moves")) {
+            while (rs.next()) {
+                target.saveEcoMove(EcoMove.read(UUID.fromString(rs.getString("player_uuid")),
+                        UUID.fromString(rs.getString("profile_id")), "", "", rs.getString("steps"),   // no servers there
+                        rs.getLong("updated_at")), null);
             }
         }
     }
