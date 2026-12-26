@@ -30,6 +30,14 @@ final class PretendEco implements PlayerValues {
     java.util.function.Predicate<UUID> lateFor = id -> true;   // whom settleFails is for
     Runnable onRead = () -> { };
 
+    // as eco's own objects are: only eco's side knows their text
+    record Blob(String content) {
+    }
+
+    private static String text(Object value) {
+        return value instanceof Blob blob ? "{" + blob.content() + "}" : ValueText.of(value);
+    }
+
     void step() {
         if (steps++ >= crashAfter) {
             throw new Crash();
@@ -63,8 +71,8 @@ final class PretendEco implements PlayerValues {
         }
         Map<String, Value> out = new TreeMap<>();
         rows.getOrDefault(id, Map.of()).forEach((key, value) -> {
-            if (keys.contains(key) && !ValueText.of(value).equals("n0")) {
-                out.put(key, new Value(value, ValueText.of(value)));
+            if (keys.contains(key) && !text(value).equals("n0")) {
+                out.put(key, new Value(value, text(value)));
             }
         });
         return out;
@@ -81,7 +89,7 @@ final class PretendEco implements PlayerValues {
     @Override
     public void change(UUID id, String key, String text, Object value) {
         step();
-        String now = ValueText.of(of(id, key));
+        String now = text(of(id, key));
         if ((now.equals("n0") ? "" : now).equals(text) && !drops.contains(key)) {
             put(id, key, value);
         }
@@ -90,7 +98,7 @@ final class PretendEco implements PlayerValues {
     @Override
     public void empty(UUID id, String key, String text) {
         step();
-        if (ValueText.of(of(id, key)).equals(text)) {
+        if (text(of(id, key)).equals(text)) {
             put(id, key, 0);
         }
     }

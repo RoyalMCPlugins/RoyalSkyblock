@@ -102,16 +102,41 @@ public final class EcoPlayerValues implements PlayerValues {
     @Override
     public void change(UUID id, String key, String text, Object value) throws ReflectiveOperationException {
         PersistentDataKey<Object> found = key(key);
-        String expected = text.isEmpty() ? text(found.getDefaultValue()) : text;
-        UnaryOperator<Object> change = now -> text(now).equals(expected) ? value : now;
-        compute.invoke(PlayerProfile.load(id), found, change);
+        replace(id, found, text.isEmpty() ? text(found.getDefaultValue()) : text, value);
     }
 
     @Override
     public void empty(UUID id, String key, String text) throws ReflectiveOperationException {
         PersistentDataKey<Object> found = key(key);
-        UnaryOperator<Object> change = now -> text(now).equals(text) ? found.getDefaultValue() : now;
-        compute.invoke(PlayerProfile.load(id), found, change);
+        replace(id, found, text, found.getDefaultValue());
+    }
+
+    // eco writes whatever the function returns, and gives it the default when its read failed. So for a value that
+    // isn't the expected one it has to throw, or eco could write that default over the real value.
+    private void replace(UUID id, PersistentDataKey<Object> key, String expected, Object value)
+            throws ReflectiveOperationException {
+        UnaryOperator<Object> change = now -> {
+            if (!text(now).equals(expected)) {
+                throw new OtherValue();
+            }
+            return value;
+        };
+        try {
+            compute.invoke(PlayerProfile.load(id), key, change);
+        } catch (InvocationTargetException e) {
+            for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof OtherValue) {
+                    return;
+                }
+            }
+            throw e;
+        }
+    }
+
+    private static final class OtherValue extends RuntimeException {
+        OtherValue() {
+            super(null, null, false, false);
+        }
     }
 
     @Override

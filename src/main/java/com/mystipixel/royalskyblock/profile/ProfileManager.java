@@ -14,10 +14,12 @@ import com.mystipixel.royalcommon.storage.VersionPoller;
 import com.mystipixel.royalskyblock.data.SqlStorage;
 import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.hooks.EcoPlayerValues;
 import com.mystipixel.royalskyblock.island.IslandRole;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.network.PlayerSwitches;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
 import com.mystipixel.royalskyblock.takeover.EcoMoves;
 import com.mystipixel.royalskyblock.takeover.EcoTakeOver;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
@@ -792,24 +794,30 @@ public final class ProfileManager {
             }
             return;
         }
-        // only while nobody else has them: another server may still be saving the profile
-        boolean alone = plugin.network() != null || handoff() == null
-                || claimed.containsKey(uuid) && !lostHolder.contains(uuid);
-        if (own.isEmpty() || !alone || Bukkit.getPlayer(uuid) != null) {
+        if (own.isEmpty() || Bukkit.getPlayer(uuid) != null) {
             return;
         }
+        // nothing new unless it is certain that no other server still saves the profile; what was started has to be
+        // finished before they play
+        boolean alone = plugin.network() != null || handoff() == null
+                || claimed.containsKey(uuid) && !lostHolder.contains(uuid);
         ecoMoves.beforeLogin(uuid, storage.findTakeOver(uuid), id -> own.stream()
-                .anyMatch(p -> p.id().equals(id) && p.gamemode() != Gamemode.IRONMAN));
+                .anyMatch(p -> p.id().equals(id) && p.gamemode() != Gamemode.IRONMAN), alone);
     }
 
     // from now on what is under their own id can be a copy of a profile
     private void noteCopying(UUID uuid) {
-        if (!(storage instanceof SqlStorage)) {
-            return;   // can't be asked without the eco that moving needs
+        if (!(storage instanceof SqlStorage)
+                && EcoPlayerValues.of(plugin.getServer().getPluginManager().getPlugin("eco")) == null) {
+            return;   // stored in an eco that can't be asked: then nothing was ever moved either
         }
         TakeOver first = storage.findTakeOver(uuid);
         if (first != null && !first.plugins().contains(EcoMoves.COPIED)) {
             storage.updateTakeOver(first.withPlugins(Set.of(EcoMoves.COPIED)));
+        }
+        EcoMove asked = storage.findEcoMove(uuid);
+        if (asked != null && asked.wanted()) {
+            storage.deleteEcoMove(asked);
         }
     }
 

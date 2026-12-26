@@ -626,11 +626,11 @@ public final class EcoStorage implements Storage {
     public @Nullable EcoMove findEcoMove(UUID player) {
         Config row = readStrictly(player, ecoMoveKey);
         return present(row) ? EcoMove.read(player, UUID.fromString(row.getString("profile")), row.getString("server"),
-                row.getString("steps"), Long.parseLong(row.getString("at"))) : null;
+                "", row.getString("steps"), Long.parseLong(row.getString("at"))) : null;
     }
 
     @Override
-    public void saveEcoMove(EcoMove move) {
+    public boolean saveEcoMove(EcoMove move, @Nullable EcoMove was) {   // one server only: nobody else changes it
         Config row = Configs.empty();
         row.set("v", SCHEMA);
         row.set("profile", move.profile().toString());
@@ -642,14 +642,17 @@ public final class EcoStorage implements Storage {
             throw new StorageException("The eco data on its way for " + move.player() + " did not read back as it was"
                     + " written", null);
         }
+        return true;
     }
 
     @Override
-    public void deleteEcoMove(UUID player) {
+    public boolean deleteEcoMove(EcoMove was) {
+        UUID player = was.player();
         writeSafely(player, ecoMoveKey, Configs.empty());
         if (findEcoMove(player) != null) {
             throw new StorageException("The eco data on its way for " + player + " could not be deleted", null);
         }
+        return true;
     }
 
     // asks the database: a failed read through the profile would look like a player there is nothing for

@@ -150,11 +150,16 @@ public interface Storage {
     /** The eco data on its way for the player, or null. Throws {@link StorageException} when the store can't answer. */
     @Nullable EcoMove findEcoMove(UUID player);
 
-    /** Stores or replaces it. Not before it is safely stored: throws {@link StorageException} otherwise. */
-    void saveEcoMove(EcoMove move);
+    /**
+     * Stores it in place of {@code was}. Not before it is safely stored: throws {@link StorageException} otherwise.
+     *
+     * @param was what {@link #findEcoMove} gave, null for nothing
+     * @return false, and nothing stored, when there is something else by now
+     */
+    boolean saveEcoMove(EcoMove move, @Nullable EcoMove was);
 
-    /** Throws {@link StorageException} when it can't be deleted. */
-    void deleteEcoMove(UUID player);
+    /** As {@link #saveEcoMove}, with nothing in its place. */
+    boolean deleteEcoMove(EcoMove was);
 
     /** The highest island level this player was ever paid for on any profile ({@code rewards-per: player}). */
     int getPaidLevel(UUID player);

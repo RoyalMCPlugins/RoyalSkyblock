@@ -20,8 +20,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * {@code /is admin ecodata <player> [move <key|all> [add|replace] [confirm]|cancel]}: what a player still has in eco
- * under their own id, and moving it to a profile. See {@link EcoMoves}.
+ * {@code /is admin ecodata <player> [move <key|all> [add|replace] [confirm]|cancel [all]]}: what a player still
+ * has in eco under their own id, and moving it to a profile. See {@link EcoMoves}.
  */
 final class EcoDataTool {
 
@@ -76,8 +76,9 @@ final class EcoDataTool {
         String action = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
         Request request = action.equals("move")
                 ? Request.parse(java.util.Arrays.copyOfRange(args, 1, args.length)) : null;
-        if (action.equals("cancel") && args.length == 1) {
-            db.submit("cancel moving eco data", () -> moves.cancel(player)).whenComplete((done, error) ->
+        boolean all = args.length == 2 && args[1].equalsIgnoreCase("all");
+        if (action.equals("cancel") && (args.length == 1 || all)) {
+            db.submit("cancel moving eco data", () -> moves.cancel(player, all)).whenComplete((done, error) ->
                     onMain.accept(() -> {
                         if (error != null) {
                             failed(sender, error);
@@ -115,15 +116,19 @@ final class EcoDataTool {
             return new View(null, Map.of(), null);
         }
         TakeOver first = plugin.storage().findTakeOver(player);
-        return new View(profile, moves.look(player, profile.id(), first), moves.pending(player));
+        EcoMove pending = moves.pending(player);
+        return new View(profile, moves.look(player, profile.id(), first, pending), pending);
     }
 
     private void show(CommandSender sender, String name, View view) {
         say(sender, view.lines().isEmpty() ? "none" : "header", "player", name, "profile", view.profile().name());
         view.lines().forEach((key, line) -> line(sender, key, line));
         if (view.pending() != null) {
-            view.pending().steps().forEach((key, step) -> say(sender,
-                    "state-" + step.state().name().toLowerCase(Locale.ROOT), "key", key));
+            view.pending().steps().forEach((key, step) -> {
+                if (step.open()) {
+                    say(sender, "state-" + step.state().name().toLowerCase(Locale.ROOT), "key", key);
+                }
+            });
         }
         if (!view.lines().isEmpty()) {
             say(sender, "hint", "player", name);

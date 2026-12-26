@@ -313,8 +313,8 @@ public final class SqliteMigration {
         try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT * FROM eco_moves")) {
             while (rs.next()) {
                 target.saveEcoMove(EcoMove.read(UUID.fromString(rs.getString("player_uuid")),
-                        UUID.fromString(rs.getString("profile_id")), "", rs.getString("steps"),   // no servers there
-                        rs.getLong("updated_at")));
+                        UUID.fromString(rs.getString("profile_id")), "", "", rs.getString("steps"),   // no servers there
+                        rs.getLong("updated_at")), null);
             }
         }
     }

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
@@ -38,21 +39,27 @@ class EcoMovesTest {
     private final Map<UUID, EcoMove> moves = new HashMap<>();
     private TakeOver first;
     private boolean usable = true;
+    private boolean start = true;
 
     @BeforeEach
     void setUp() {
         when(storage.findEcoMove(any())).thenAnswer(call -> moves.get(call.<UUID>getArgument(0)));
-        doAnswer(call -> {
+        when(storage.saveEcoMove(any(), any())).thenAnswer(call -> {
             eco.step();
             EcoMove move = call.getArgument(0);
+            if (!Objects.equals(moves.get(move.player()), call.getArgument(1))) {
+                return false;
+            }
             // as a database gives it back
-            return moves.put(move.player(), EcoMove.read(move.player(), move.profile(), move.server(),
+            moves.put(move.player(), EcoMove.read(move.player(), move.profile(), move.server(), move.writer(),
                     move.stepsText(), move.at()));
-        }).when(storage).saveEcoMove(any());
-        doAnswer(call -> {
+            return true;
+        });
+        when(storage.deleteEcoMove(any())).thenAnswer(call -> {
             eco.step();
-            return moves.remove(call.<UUID>getArgument(0));
-        }).when(storage).deleteEcoMove(any());
+            EcoMove was = call.getArgument(0);
+            return moves.remove(was.player(), was);
+        });
         doAnswer(call -> {
             eco.step();
             first = call.getArgument(0);
@@ -66,7 +73,7 @@ class EcoMovesTest {
     }
 
     private void login(String server) {
-        server(server).beforeLogin(PLAYER, first, id -> usable && id.equals(PROFILE));
+        server(server).beforeLogin(PLAYER, first, id -> usable && id.equals(PROFILE), start);
     }
 
     private void login() {
@@ -194,7 +201,7 @@ class EcoMovesTest {
     @Test
     void aChangeInBetweenIsLeftToStaff() {
         eco.put(TARGET, COINS, 5.0);
-        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", Map.of(COINS, new EcoMove.Step(State.WRITING, Mode.ADD,
+        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", "a", Map.of(COINS, new EcoMove.Step(State.WRITING, Mode.ADD,
                 "n" + "1E+2", "0", "n5", ValueText.of(105))), 0));
         eco.put(TARGET, COINS, 9.0);   // paid while they were offline
         login();
@@ -203,7 +210,7 @@ class EcoMovesTest {
         assertEquals(9.0, eco.of(TARGET, COINS));
         assertEquals(100.0, eco.of(PLAYER, COINS));
         assertFalse(server("a").ask(PLAYER, PROFILE, Set.of(COINS), Mode.ADD));
-        assertTrue(server("a").cancel(PLAYER));
+        assertTrue(server("a").cancel(PLAYER, false));
         ask(Mode.ADD, COINS);
         login();
         assertEquals(109.0, eco.of(TARGET, COINS));
@@ -217,9 +224,9 @@ class EcoMovesTest {
         assertEquals(0, eco.of(TARGET, COINS));
 
         EcoMove.Step half = new EcoMove.Step(State.WRITING, Mode.FILL, ValueText.of(100), "0", "", ValueText.of(100));
-        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", Map.of(COINS, half), System.currentTimeMillis()));
+        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", "a", Map.of(COINS, half), System.currentTimeMillis()));
         assertThrows(StorageException.class, () -> login("b"));
-        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", Map.of(COINS, half), 0));
+        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", "a", Map.of(COINS, half), 0));
         login("b");
         assertEquals(100.0, eco.of(TARGET, COINS));
         assertEquals(0, eco.of(PLAYER, COINS));
@@ -229,7 +236,7 @@ class EcoMovesTest {
     void whatIsNotReachableHereWaitsForItsServer() {
         eco.put(PLAYER, LOCAL, 3);
         EcoMove.Step half = new EcoMove.Step(State.WRITING, Mode.FILL, "n3", "0", "", "n3");
-        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", Map.of(LOCAL, half), 0));
+        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", "a", Map.of(LOCAL, half), 0));
         login("b");
         assertEquals(0, eco.of(TARGET, LOCAL));
         login("a");
@@ -258,6 +265,97 @@ class EcoMovesTest {
         login();
         assertEquals(150.0, eco.of(TARGET, COINS));
         assertEquals(100.0, eco.of(PLAYER, COINS));
+    }
+
+    private void halfway(State state, long at) {
+        moves.put(PLAYER, new EcoMove(PLAYER, PROFILE, "a", "a", Map.of(COINS, new EcoMove.Step(state, Mode.FILL,
+                ValueText.of(100), "0", "", ValueText.of(100))), at));
+    }
+
+    @Test
+    void whatWasStartedIsFinishedEvenWhenNothingNewMayStart() {
+        start = false;
+        ask(Mode.FILL, COINS);
+        login();
+        assertEquals(0, eco.of(TARGET, COINS));
+        halfway(State.WRITING, 0);
+        login("b");
+        assertEquals(100.0, eco.of(TARGET, COINS));
+        assertEquals(0, eco.of(PLAYER, COINS));
+    }
+
+    @Test
+    void aServerThatTriesAgainIsWaitedForAgain() {
+        halfway(State.WRITING, 0);
+        eco.settleFails = 1;
+        int[] settled = {0};
+        eco.lateFor = id -> id.equals(TARGET) && ++settled[0] == 2;
+        assertThrows(StorageException.class, () -> login("b"));   // may still write
+        assertThrows(StorageException.class, () -> login("a"));
+        assertEquals("b", moves.get(PLAYER).writer());
+    }
+
+    @Test
+    void aValueThatGrewBeforeItWasEmptiedIsNotMovedTwice() {
+        eco.put(TARGET, COINS, 100.0);
+        halfway(State.ARRIVED, 0);
+        eco.put(PLAYER, COINS, 130.0);   // a start without this plugin
+        first = took("ecoskills", "ecocrates");
+        login();
+        assertEquals(State.LEFT, moves.get(PLAYER).steps().get(COINS).state());
+        eco.put(TARGET, COINS, 0);       // spent
+        login();
+        login();
+        assertEquals(0, eco.of(TARGET, COINS));
+
+        ask(Mode.FILL, COINS);
+        login();
+        assertEquals(30.0, eco.of(TARGET, COINS));
+        assertEquals(0, eco.of(PLAYER, COINS));
+        assertTrue(moves.isEmpty());
+    }
+
+    @Test
+    void whatIsKnownOfAnEarlierMoveOutlivesARequestThatCouldNotBeDone() {
+        eco.put(TARGET, COINS, 100.0);
+        halfway(State.ARRIVED, 0);
+        eco.put(PLAYER, COINS, 130.0);
+        login();
+        ask(Mode.FILL, COINS);
+        login();   // the profile has something
+        assertEquals(State.LEFT, moves.get(PLAYER).steps().get(COINS).state());
+        assertEquals("1E+2", moves.get(PLAYER).steps().get(COINS).moved());
+    }
+
+    @Test
+    void nothingGoesToAProfileThatIsGone() {
+        halfway(State.WRITING, 0);
+        usable = false;
+        login();
+        assertEquals(0, eco.of(TARGET, COINS));
+        assertEquals(100.0, eco.of(PLAYER, COINS));
+        assertTrue(moves.isEmpty());
+    }
+
+    @Test
+    void valuesOnlyEcoCanReadAreMovedToo() {
+        PretendEco.Blob pets = new PretendEco.Blob("pets");
+        eco.put(PLAYER, LEVEL, pets);
+        ask(Mode.FILL, LEVEL);
+        login();
+        assertEquals(pets, eco.of(TARGET, LEVEL));
+        assertEquals(0, eco.of(PLAYER, LEVEL));
+        assertTrue(moves.isEmpty());
+    }
+
+    @Test
+    void staffCanDropWhatCanNeverFinish() {
+        halfway(State.WRITING, 0);
+        eco.keys.remove(COINS);
+        login();
+        assertFalse(server("a").cancel(PLAYER, false));
+        assertTrue(server("a").cancel(PLAYER, true));
+        assertTrue(moves.isEmpty());
     }
 
     @Test

@@ -952,15 +952,18 @@ class SqlStorageSharedTest {
         SqlStorage b = open("b");
         UUID player = UUID.randomUUID();
         assertEquals(null, a.findEcoMove(player));
-        EcoMove wanted = new EcoMove(player, UUID.randomUUID(), "a", java.util.Map.of("ecobits:coins",
+        EcoMove wanted = new EcoMove(player, UUID.randomUUID(), "a", "a", java.util.Map.of("ecobits:coins",
                 new EcoMove.Step(EcoMove.State.WANTED, EcoMove.Mode.ADD, "", "0", "", "")), 5);
-        a.saveEcoMove(wanted);
+        assertTrue(a.saveEcoMove(wanted, null));
+        assertFalse(b.saveEcoMove(wanted, null));
         assertEquals(wanted, b.findEcoMove(player));
-        EcoMove writing = new EcoMove(player, wanted.profile(), "a", java.util.Map.of("ecobits:coins",
+        EcoMove writing = new EcoMove(player, wanted.profile(), "a", "b", java.util.Map.of("ecobits:coins",
                 new EcoMove.Step(EcoMove.State.WRITING, EcoMove.Mode.ADD, "n10.5", "0", "n1", "n11.5")), 6);
-        b.saveEcoMove(writing);
+        assertTrue(b.saveEcoMove(writing, wanted));
+        assertFalse(a.saveEcoMove(wanted, wanted));   // somebody was faster
+        assertFalse(a.deleteEcoMove(wanted));
         assertEquals(writing, a.findEcoMove(player));
-        a.deleteEcoMove(player);
+        assertTrue(a.deleteEcoMove(writing));
         assertEquals(null, b.findEcoMove(player));
     }
 

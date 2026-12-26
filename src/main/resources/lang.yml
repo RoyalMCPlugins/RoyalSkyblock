@@ -479,13 +479,13 @@ messages:
         bank-coop: "  &7Coop bank: &f%balance%"
     # /is admin ecodata: what a player has in eco under their own id, from before their profiles
     ecodata:
-      usage: "&cUsage: &e/is admin ecodata <player> [move <key|all> [add|replace]|cancel]"
+      usage: "&cUsage: &e/is admin ecodata <player> [move <key|all> [add|replace]|cancel [all]]"
       unavailable: "&cThis needs profiles.eco-resolver on and eco 2026.48 or newer."
       no-profile: "&c%player% has no profile of their own that isn't Ironman."
       none: "&7Nothing of &f%player%&7 in eco is waiting for a profile."
       header: "&8» &e&l%player% &7- eco data from outside their profiles, and what profile &f%profile%&7 has"
       line: "  &8· &e%key%&7: &f%own% &7- profile: &f%there%"
-      # %moved% of the first number is on the first profile already
+      # %moved% of the first number is on a profile already
       line-moved: "  &8· &e%key%&7: &f%own% &7(%moved% of it was moved already) - profile: &f%there%"
       hint: "&7Move it: &e/is admin ecodata %player% move <key|all>&7. All takes only what the profile has nothing of."
       both: "&eThe profile has a value too. &7Add &fadd&7 to put both together (numbers only) or &freplace&7 to overwrite the profile's."
@@ -495,11 +495,11 @@ messages:
       asked: "&a%count% value(s) will be moved when &f%player%&a next logs in to this server."
       busy: "&cSomething is on its way for %player% already. &7Look: &e/is admin ecodata %player%&7, call it off: &e/is admin ecodata %player% cancel"
       cancelled: "&aCalled off for &f%player%&a. Both sides stay as they are."
-      nothing-to-cancel: "&cThere is nothing to call off for %player%."
+      nothing-to-cancel: "&cNothing can be called off for %player%. &7What was started finishes at a login. If it can't any more, because its plugin or server is gone, &e/is admin ecodata %player% cancel all&7 drops it: the profile may have it already, so compare both first."
       state-wanted: "  &7On its way at the next login: &f%key%"
       state-writing: "  &7Started, goes on at the next login: &f%key%"
       state-arrived: "  &7Moved, the old value is emptied at the next login: &f%key%"
-      state-unclear: "  &cStopped, because one side changed meanwhile: &f%key%&7. Compare both, call it off, then move or leave it."
+      state-unclear: "  &cStopped, because one side changed meanwhile: &f%key%&7. The profile may have it already: compare both, call it off, then move or leave it."
     npc-open:
       usage: "&cUsage: &e/is admin npc-open <player> <command>"
       not-online: "&c%player% is not online."

@@ -380,9 +380,10 @@ public final class SqlStorage implements Storage {
     // see EcoMove
     private void createEcoMoveTable(Connection c) throws SQLException {
         String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String server = (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL";
         try (Statement s = c.createStatement()) {
             s.executeUpdate("CREATE TABLE IF NOT EXISTS eco_moves (player_uuid " + id + " PRIMARY KEY, profile_id " + id
-                    + ", server_id " + (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL, steps "
+                    + ", server_id " + server + ", writer_id " + server + ", steps "
                     + (mysql() ? "MEDIUMTEXT" : "TEXT") + " NOT NULL, updated_at " + (mysql() ? "BIGINT" : "INTEGER")
                     + " NOT NULL)");
         }
@@ -1306,11 +1307,11 @@ public final class SqlStorage implements Storage {
     @Override
     public @Nullable EcoMove findEcoMove(UUID player) {
         try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
-                "SELECT profile_id, server_id, steps, updated_at FROM eco_moves WHERE player_uuid = ?")) {
+                "SELECT profile_id, server_id, writer_id, steps, updated_at FROM eco_moves WHERE player_uuid = ?")) {
             st.setString(1, player.toString());
             try (ResultSet rs = st.executeQuery()) {
                 return rs.next() ? EcoMove.read(player, UUID.fromString(rs.getString("profile_id")),
-                        rs.getString("server_id"), rs.getString("steps"), rs.getLong("updated_at")) : null;
+                        rs.getString("server_id"), rs.getString("writer_id"), rs.getString("steps"), rs.getLong("updated_at")) : null;
             }
         } catch (SQLException e) {
             throw new StorageException("Could not load the eco data on its way for " + player, e);
@@ -1318,24 +1319,32 @@ public final class SqlStorage implements Storage {
     }
 
     @Override
-    public void saveEcoMove(EcoMove move) {
-        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
-                "REPLACE INTO eco_moves (player_uuid, profile_id, server_id, steps, updated_at) VALUES (?,?,?,?,?)")) {
-            bind(st, move.player(), move.profile(), move.server(), move.stepsText(), move.at());
-            st.executeUpdate();
+    public boolean saveEcoMove(EcoMove move, @Nullable EcoMove was) {
+        String sql = was == null ? (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE") + " INTO eco_moves"
+                + " (profile_id, server_id, writer_id, steps, updated_at, player_uuid) VALUES (?,?,?,?,?,?)"
+                : "UPDATE eco_moves SET profile_id = ?, server_id = ?, writer_id = ?, steps = ?, updated_at = ?"
+                + " WHERE player_uuid = ? AND updated_at = ?";
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            if (was == null) {
+                bind(st, move.profile(), move.server(), move.writer(), move.stepsText(), move.at(), move.player());
+            } else {
+                bind(st, move.profile(), move.server(), move.writer(), move.stepsText(), move.at(), move.player(),
+                        was.at());
+            }
+            return st.executeUpdate() == 1;
         } catch (SQLException e) {
             throw new StorageException("Could not store the eco data on its way for " + move.player(), e);
         }
     }
 
     @Override
-    public void deleteEcoMove(UUID player) {
-        try (Connection c = dataSource.getConnection();
-             PreparedStatement st = c.prepareStatement("DELETE FROM eco_moves WHERE player_uuid = ?")) {
-            st.setString(1, player.toString());
-            st.executeUpdate();
+    public boolean deleteEcoMove(EcoMove was) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "DELETE FROM eco_moves WHERE player_uuid = ? AND updated_at = ?")) {
+            bind(st, was.player(), was.at());
+            return st.executeUpdate() == 1;
         } catch (SQLException e) {
-            throw new StorageException("Could not delete the eco data on its way for " + player, e);
+            throw new StorageException("Could not delete the eco data on its way for " + was.player(), e);
         }
     }
 

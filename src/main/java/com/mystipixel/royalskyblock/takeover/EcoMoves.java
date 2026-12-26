@@ -65,15 +65,16 @@ public final class EcoMoves {
      * has to be refused.
      *
      * @param usable whether the profile is still the player's and may take what they had before
+     * @param start  whether something new may be started; what was started is finished either way
      */
-    public void beforeLogin(UUID player, @Nullable TakeOver first, Predicate<UUID> usable) {
+    public void beforeLogin(UUID player, @Nullable TakeOver first, Predicate<UUID> usable, boolean start) {
         synchronized (lock(player)) {
             EcoMove move = storage.findEcoMove(player);
             try {
-                if (move == null) {
-                    move = later(player, first, usable);
-                } else if (move.steps().values().stream().anyMatch(s -> s.state() == State.WANTED)) {
-                    move = wanted(move, first, usable);
+                if (move != null && move.wanted()) {
+                    move = start ? wanted(move, first, usable) : null;
+                } else if (start && (move == null || move.steps().values().stream().noneMatch(Step::open))) {
+                    move = later(player, move, first, usable);
                 }
             } catch (StorageException e) {
                 throw e;
@@ -86,7 +87,7 @@ public final class EcoMoves {
                 return;
             }
             try {
-                carryOut(move, first);
+                carryOut(move, first, usable);
             } catch (StorageException e) {
                 throw e;
             } catch (Exception e) {
@@ -103,13 +104,14 @@ public final class EcoMoves {
     }
 
     /** Everything still under the player's own id, by key. As last saved. */
-    public Map<String, Line> look(UUID player, UUID profile, @Nullable TakeOver first) throws Exception {
+    public Map<String, Line> look(UUID player, UUID profile, @Nullable TakeOver first, @Nullable EcoMove move)
+            throws Exception {
         Map<String, PlayerValues.Value> own = eco.stored(player);
         Map<String, PlayerValues.Value> there = eco.stored(EcoProfileBridge.shadowUuid(player, profile));
         Map<String, Line> out = new TreeMap<>();
         own.forEach((key, value) -> {
             if (!waitsToBeEmptied(first, key)) {
-                String moved = movedAlready(first, key, value);
+                String moved = movedAlready(first, move, key, value);
                 out.put(key, new Line(value.raw(), there.containsKey(key) ? there.get(key).raw() : null,
                         moved.equals("0") ? null : moved));
             }
@@ -120,13 +122,14 @@ public final class EcoMoves {
     /** Has it done when the player next logs in here. False when something is on its way for them already. */
     public boolean ask(UUID player, UUID profile, Set<String> keys, Mode mode) {
         synchronized (lock(player)) {
-            if (storage.findEcoMove(player) != null) {
+            EcoMove was = storage.findEcoMove(player);
+            if (was != null && was.steps().values().stream().anyMatch(Step::open)) {
                 return false;
             }
-            Map<String, Step> steps = new LinkedHashMap<>();
-            new TreeSet<>(keys).forEach(key -> steps.put(key, Step.wanted(mode)));
-            storage.saveEcoMove(new EcoMove(player, profile, server, steps, System.currentTimeMillis()));
-            return true;
+            Map<String, Step> steps = was == null ? new LinkedHashMap<>() : new LinkedHashMap<>(was.steps());
+            new TreeSet<>(keys).forEach(key -> steps.put(key, Step.wanted(mode,
+                    steps.containsKey(key) ? steps.get(key).moved() : "0")));
+            return storage.saveEcoMove(new EcoMove(player, profile, server, server, steps, after(was)), was);
         }
     }
 
@@ -134,15 +137,19 @@ public final class EcoMoves {
         return storage.findEcoMove(player);
     }
 
-    /** Drops what was not started and what is unclear; both values stay as they are. False if there was nothing. */
-    public boolean cancel(UUID player) {
+    /**
+     * Drops what was not started and what is unclear; both values stay as they are. False if there was nothing.
+     *
+     * @param all drops the rest as well, with what is known about how far it came
+     */
+    public boolean cancel(UUID player, boolean all) {
         synchronized (lock(player)) {
             EcoMove move = storage.findEcoMove(player);
             if (move == null) {
                 return false;
             }
             Map<String, Step> left = new LinkedHashMap<>(move.steps());
-            boolean any = left.values().removeIf(s -> s.state() == State.WANTED || s.state() == State.UNCLEAR);
+            boolean any = left.values().removeIf(s -> all || s.state() == State.WANTED || s.state() == State.UNCLEAR);
             if (any) {
                 store(move, left);
             }
@@ -153,7 +160,8 @@ public final class EcoMoves {
     // --- what to move ---
 
     // what plugins have that were not there when the first profile took over the rest
-    private @Nullable EcoMove later(UUID player, @Nullable TakeOver first, Predicate<UUID> usable) throws Exception {
+    private @Nullable EcoMove later(UUID player, @Nullable EcoMove was, @Nullable TakeOver first,
+                                    Predicate<UUID> usable) throws Exception {
         if (first == null || first.plugins().contains(COPIED) || !automatic.getAsBoolean()) {
             return null;
         }
@@ -164,9 +172,10 @@ public final class EcoMoves {
         }
         settle(player);
         Set<String> keys = eco.stored(player).keySet().stream().filter(k -> plugins.contains(EcoTakeOver.plugin(k)))
+                .filter(k -> was == null || !was.steps().containsKey(k))
                 .collect(Collectors.toCollection(TreeSet::new));
         EcoMove move = keys.isEmpty() || !usable.test(first.profile()) ? null
-                : prepare(player, first.profile(), keys, k -> Mode.FILL, first);
+                : prepare(player, first.profile(), keys, k -> Mode.FILL, first, was);
         if (move == null) {
             // not looked at again; what is left is for staff
             storage.updateTakeOver(first.withPlugins(plugins));
@@ -178,29 +187,40 @@ public final class EcoMoves {
         if (!move.server().equals(server)) {
             return null;   // the other one may have plugins this one hasn't
         }
+        Map<String, Step> others = new LinkedHashMap<>(move.steps());
+        others.values().removeIf(s -> s.state() == State.WANTED);
+        Set<String> asked = new TreeSet<>(move.steps().keySet());
+        asked.removeAll(others.keySet());
         EcoMove ready = null;
         if (usable.test(move.profile())) {
-            ready = prepare(move.player(), move.profile(), move.steps().keySet(),
-                    key -> move.steps().get(key).mode(), first);
+            ready = prepare(move.player(), move.profile(), asked, key -> move.steps().get(key).mode(), first, move);
         }
         if (ready == null) {
             logger.warning("Nothing was moved of the eco data staff asked for: " + move.player() + " has none of "
-                    + move.steps().keySet() + " that profile " + move.profile() + " can take.");
-            storage.deleteEcoMove(move.player());
+                    + asked + " that profile " + move.profile() + " can take.");
+            // what is known of a part that was moved before has to stay known
+            move.steps().forEach((key, step) -> {
+                if (!others.containsKey(key) && !step.moved().equals("0")) {
+                    others.put(key, step.as(State.LEFT));
+                }
+            });
+            store(move, others);
         }
         return ready;
     }
 
     // Stores what both sides hold and what the profile is to have. Null when nothing can be moved.
     private @Nullable EcoMove prepare(UUID player, UUID profile, Set<String> keys,
-                                      java.util.function.Function<String, Mode> modes, @Nullable TakeOver first)
-            throws Exception {
+                                      java.util.function.Function<String, Mode> modes, @Nullable TakeOver first,
+                                      @Nullable EcoMove was) throws Exception {
         UUID target = EcoProfileBridge.shadowUuid(player, profile);
         settle(player);
         settle(target);
         Map<String, PlayerValues.Value> own = eco.stored(player);
         Map<String, PlayerValues.Value> there = eco.stored(target);
-        Map<String, Step> steps = new LinkedHashMap<>();
+        Map<String, Step> steps = was == null ? new LinkedHashMap<>() : new LinkedHashMap<>(was.steps());
+        steps.values().removeIf(s -> s.state() == State.WANTED);
+        boolean any = false;
         for (String key : keys) {
             PlayerValues.Value from = own.get(key);
             PlayerValues.Value to = there.get(key);
@@ -208,19 +228,20 @@ public final class EcoMoves {
             if (from == null || waitsToBeEmptied(first, key) || to != null && mode == Mode.FILL) {
                 continue;
             }
-            String moved = movedAlready(first, key, from);
+            String moved = movedAlready(first, was, key, from);
             Object after = after(from.raw(), moved, mode == Mode.ADD && to != null ? to.raw() : null);
             if (after != null) {
                 steps.put(key, new Step(State.WRITING, mode, from.text(), moved, to == null ? "" : to.text(),
-                        ValueText.of(after)));
+                        text(after, from)));
+                any = true;
+            } else if (!moved.equals("0") && was != null && was.steps().containsKey(key)) {
+                steps.put(key, was.steps().get(key).as(State.LEFT));
             }
         }
-        if (steps.isEmpty()) {
+        if (!any) {
             return null;
         }
-        EcoMove move = new EcoMove(player, profile, server, steps, System.currentTimeMillis());
-        storage.saveEcoMove(move);
-        return move;
+        return save(new EcoMove(player, profile, server, server, steps, after(was)), was);
     }
 
     // the first profile has it, and the own value is only still there because it could not be emptied yet
@@ -228,8 +249,14 @@ public final class EcoMoves {
         return first != null && !first.done() && first.moved().containsKey(key);
     }
 
-    // of a number that grew under the player's own id while it was moved, the part that did reach the first profile
-    private static String movedAlready(@Nullable TakeOver first, String key, PlayerValues.Value own) {
+    // of a number that grew under the player's own id while it was moved, the part that did reach a profile
+    private static String movedAlready(@Nullable TakeOver first, @Nullable EcoMove move, String key,
+                                       PlayerValues.Value own) {
+        Step known = move == null ? null : move.steps().get(key);
+        if (known != null && (known.state() == State.LEFT || known.state() == State.WANTED)
+                && !known.moved().equals("0")) {
+            return known.moved();
+        }
         TakeOver.Moved moved = first == null ? null : first.moved().get(key);
         if (moved == null || !moved.left() || !moved.text().startsWith("n") || !(own.raw() instanceof Number)) {
             return "0";
@@ -266,26 +293,28 @@ public final class EcoMoves {
 
     // --- moving it ---
 
-    private void carryOut(EcoMove move, @Nullable TakeOver first) throws Exception {
+    private void carryOut(EcoMove started, @Nullable TakeOver first, Predicate<UUID> usable) throws Exception {
+        EcoMove move = started;
         UUID player = move.player();
         UUID target = EcoProfileBridge.shadowUuid(player, move.profile());
         Set<String> known = eco.keys();
         // not here: its plugin is off or another server keeps it, so nobody can change it here either
-        Predicate<String> here = key -> known.contains(key) && (!eco.local(key) || move.server().equals(server));
+        Predicate<String> here = key -> known.contains(key) && (!eco.local(key) || started.server().equals(server));
         Map<String, Step> steps = new LinkedHashMap<>(move.steps());
         if (steps.entrySet().stream().noneMatch(e -> here.test(e.getKey()) && active(e.getValue()))) {
             return;
         }
-        if (!move.server().equals(server) && System.currentTimeMillis() - move.at() < OTHER_SERVER_MILLIS
+        if (!move.writer().equals(server) && System.currentTimeMillis() - move.at() < OTHER_SERVER_MILLIS
                 && steps.values().stream().anyMatch(s -> s.state() == State.WRITING)) {
-            throw new IllegalStateException("server " + move.server() + " may still be writing it");
+            throw new IllegalStateException("server " + move.writer() + " may still be writing it");
         }
 
         settle(player);
         settle(target);
         Map<String, PlayerValues.Value> own = eco.stored(player);
         Map<String, PlayerValues.Value> there = eco.stored(target);
-        boolean wrote = false;
+        boolean writable = usable.test(move.profile());
+        Map<String, Object> writes = new LinkedHashMap<>();
         for (Map.Entry<String, Step> entry : steps.entrySet()) {
             String key = entry.getKey();
             Step step = entry.getValue();
@@ -295,12 +324,18 @@ public final class EcoMoves {
             }
             Object add = step.mode() == Mode.ADD && there.containsKey(key) ? there.get(key).raw() : null;
             Object after = after(own.get(key).raw(), step.moved(), add);
-            if (after != null && ValueText.of(after).equals(step.after())) {
-                eco.change(target, key, step.before(), after);
-                wrote = true;
+            if (writable && after != null && text(after, own.get(key)).equals(step.after())) {
+                writes.put(key, after);
             }
         }
-        if (wrote) {
+        if (!writes.isEmpty()) {
+            if (move == started) {
+                // others go by this time when they find it unfinished
+                move = save(new EcoMove(player, move.profile(), move.server(), server, steps, after(move)), move);
+            }
+            for (Map.Entry<String, Object> write : writes.entrySet()) {
+                eco.change(target, write.getKey(), steps.get(write.getKey()).before(), write.getValue());
+            }
             settle(target);
             there = eco.stored(target);
         }
@@ -315,7 +350,8 @@ public final class EcoMoves {
                 steps.put(key, step.as(State.ARRIVED));
             } else if (unchanged && text(there, key).equals(step.before())) {
                 steps.remove(key);
-                logger.severe("eco did not save " + key + " on profile " + move.profile() + " of " + player
+                logger.severe((writable ? "eco did not save " + key + " on profile " + move.profile() + " of " + player
+                        : key + " of " + player + " can't go to profile " + move.profile() + ", which isn't theirs any more")
                         + ". Nothing was moved; it is still under the player's own id.");
             } else {
                 steps.put(key, step.as(State.UNCLEAR));
@@ -324,9 +360,13 @@ public final class EcoMoves {
             }
         }
         // before anything is emptied: from here on the profile's value counts
-        store(move, steps);
+        move = store(move, steps);
         eco.forget(target);
+        if (move == null) {
+            return;
+        }
 
+        Set<String> moved = new TreeSet<>();
         Set<String> emptied = new TreeSet<>();
         try {
             for (Map.Entry<String, Step> entry : steps.entrySet()) {
@@ -342,9 +382,17 @@ public final class EcoMoves {
                 if (step.state() != State.ARRIVED || !here.test(key) || text(own, key).equals(step.own())) {
                     continue;
                 }
-                steps.remove(key);
-                emptied.add(key);
-                if (own.containsKey(key)) {
+                moved.add(key);
+                if (!own.containsKey(key)) {
+                    steps.remove(key);
+                    emptied.add(key);
+                } else {
+                    boolean number = step.own().startsWith("n") && own.get(key).raw() instanceof Number;
+                    if (number) {
+                        steps.put(key, new Step(State.LEFT, step.mode(), "", step.own().substring(1), "", ""));
+                    } else {
+                        steps.remove(key);
+                    }
                     logger.warning(key + " of " + player + " changed under their own id while it was moved to profile "
                             + move.profile() + ", which has what was there before. " + own.get(key).raw()
                             + " is left under their own id.");
@@ -355,13 +403,13 @@ public final class EcoMoves {
             logger.warning("The eco data of " + player + " that was moved could not be emptied yet; trying again when"
                     + " they next log in: " + e);
         }
-        if (!emptied.isEmpty()) {
+        if (!moved.isEmpty()) {
             store(move, steps);
             if (first != null && emptied.stream().anyMatch(k -> first.moved().containsKey(k))) {
                 storage.updateTakeOver(first.without(emptied));
             }
             logger.info("Moved eco data of " + player + " to profile " + move.profile() + ": "
-                    + String.join(", ", emptied));
+                    + String.join(", ", moved));
         }
     }
 
@@ -374,13 +422,37 @@ public final class EcoMoves {
         return value == null ? "" : value.text();
     }
 
-    private void store(EcoMove move, Map<String, Step> steps) {
-        if (steps.isEmpty()) {
-            storage.deleteEcoMove(move.player());
-        } else {
-            storage.saveEcoMove(new EcoMove(move.player(), move.profile(), move.server(), Map.copyOf(steps),
-                    System.currentTimeMillis()));
+    // the text eco's own values have, which ValueText can't tell for what eco hands out as an object of its own
+    private static String text(Object after, PlayerValues.Value own) {
+        return after == own.raw() ? own.text() : ValueText.of(after);
+    }
+
+    // null when nothing is left
+    private @Nullable EcoMove store(EcoMove move, Map<String, Step> steps) {
+        if (!steps.isEmpty()) {
+            return save(new EcoMove(move.player(), move.profile(), move.server(), move.writer(), steps, after(move)), move);
         }
+        if (!storage.deleteEcoMove(move)) {
+            throw changed(move.player());
+        }
+        return null;
+    }
+
+    private EcoMove save(EcoMove move, @Nullable EcoMove was) {
+        if (!storage.saveEcoMove(move, was)) {
+            throw changed(move.player());
+        }
+        return move;
+    }
+
+    private static StorageException changed(UUID player) {
+        return new StorageException("The eco data on its way for " + player + " was changed from another server", null);
+    }
+
+    // now, but never the same again: it is what tells two versions apart
+    private static long after(@Nullable EcoMove was) {
+        long now = System.currentTimeMillis();
+        return was == null ? now : Math.max(now, was.at() + 1);
     }
 
     // nothing waiting to be written, and eco reads it again from the database
