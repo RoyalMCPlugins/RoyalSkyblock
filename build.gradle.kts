@@ -152,6 +152,8 @@ dependencies {
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.3")
     testImplementation("org.mockito:mockito-core:5.24.0")
+    // RoyalSkyblockPlugin extends its LibreforgePlugin, so a test that mocks the plugin needs it
+    testRuntimeOnly("com.willfp:libreforge:$libreforgeVersion:shadow") { isTransitive = false }
     // Platform version tracks junit-jupiter 5.11.3 (Maven's surefire supplied this implicitly).
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.3")
 }
