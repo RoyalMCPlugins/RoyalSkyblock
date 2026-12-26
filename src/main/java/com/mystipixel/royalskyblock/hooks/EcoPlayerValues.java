@@ -100,6 +100,14 @@ public final class EcoPlayerValues implements PlayerValues {
     }
 
     @Override
+    public void change(UUID id, String key, String text, Object value) throws ReflectiveOperationException {
+        PersistentDataKey<Object> found = key(key);
+        String expected = text.isEmpty() ? text(found.getDefaultValue()) : text;
+        UnaryOperator<Object> change = now -> text(now).equals(expected) ? value : now;
+        compute.invoke(PlayerProfile.load(id), found, change);
+    }
+
+    @Override
     public void empty(UUID id, String key, String text) throws ReflectiveOperationException {
         PersistentDataKey<Object> found = key(key);
         UnaryOperator<Object> change = now -> text(now).equals(text) ? found.getDefaultValue() : now;

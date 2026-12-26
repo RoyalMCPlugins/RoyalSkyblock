@@ -29,6 +29,9 @@ public interface PlayerValues {
 
     void write(UUID id, String key, Object value) throws Exception;
 
+    /** Sets the value if it still is {@code text}; an empty text stands for the default. */
+    void change(UUID id, String key, String text, Object value) throws Exception;
+
     /** Sets the value back to its default if it still is {@code text}. */
     void empty(UUID id, String key, String text) throws Exception;
 

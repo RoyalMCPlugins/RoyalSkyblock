@@ -10,6 +10,7 @@ import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
 import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.jetbrains.annotations.Nullable;
@@ -143,8 +144,17 @@ public interface Storage {
      */
     TakeOver addTakeOver(TakeOver takeOver);
 
-    /** The player's own values are empty now too. Throws {@link StorageException} when that can't be stored. */
-    void finishTakeOver(UUID player);
+    /** Replaces the player's. Throws {@link StorageException} when it can't be stored. */
+    void updateTakeOver(TakeOver takeOver);
+
+    /** The eco data on its way for the player, or null. Throws {@link StorageException} when the store can't answer. */
+    @Nullable EcoMove findEcoMove(UUID player);
+
+    /** Stores or replaces it. Not before it is safely stored: throws {@link StorageException} otherwise. */
+    void saveEcoMove(EcoMove move);
+
+    /** Throws {@link StorageException} when it can't be deleted. */
+    void deleteEcoMove(UUID player);
 
     /** The highest island level this player was ever paid for on any profile ({@code rewards-per: player}). */
     int getPaidLevel(UUID player);
