@@ -321,6 +321,9 @@ RoyalSkyblock adapts to whatever the server has:
 
 ## API for other plugins
 
+Does your plugin save anything for players? [PER-PROFILE.md](PER-PROFILE.md) shows step by step, with examples, how to
+keep it per profile.
+
 `com.mystipixel.royalskyblock.api.RoyalSkyblockApi` holds static methods that use JDK types only, so a
 plugin can call them by reflection without depending on RoyalSkyblock at build time.
 
