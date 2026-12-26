@@ -37,7 +37,7 @@ public final class EcoMoves {
 
     private static final Duration WAIT = Duration.ofSeconds(10);
     // how long another server that stopped halfway may still be writing
-    private static final long OTHER_SERVER_MILLIS = 60_000;
+    private static final long OTHER_SERVER_MILLIS = 6 * 60_000;
 
     private final PlayerValues eco;
     private final Storage storage;
@@ -149,12 +149,47 @@ public final class EcoMoves {
                 return false;
             }
             Map<String, Step> left = new LinkedHashMap<>(move.steps());
-            boolean any = left.values().removeIf(s -> all || s.state() == State.WANTED || s.state() == State.UNCLEAR);
+            Set<String> begun = new TreeSet<>();
+            boolean any = false;
+            for (Map.Entry<String, Step> entry : move.steps().entrySet()) {
+                State state = entry.getValue().state();
+                if (all) {
+                    left.remove(entry.getKey());
+                } else if (state == State.WANTED || state == State.UNCLEAR) {
+                    drop(left, entry.getKey());
+                } else {
+                    continue;
+                }
+                any = true;
+                if (state != State.WANTED) {
+                    begun.add(EcoTakeOver.plugin(entry.getKey()));
+                }
+            }
+            TakeOver first = begun.isEmpty() ? null : storage.findTakeOver(player);
+            if (first != null && !first.plugins().containsAll(begun)) {
+                // the profile may have it already, so it mustn't start again by itself
+                storage.updateTakeOver(first.withPlugins(begun));
+            }
             if (any) {
                 store(move, left);
             }
             return any;
         }
+    }
+
+    // out of the list, but what is known of a part that was moved before stays known
+    private static void drop(Map<String, Step> steps, String key) {
+        Step step = steps.get(key);
+        if (step.moved().equals("0")) {
+            steps.remove(key);
+        } else {
+            steps.put(key, step.as(State.LEFT));
+        }
+    }
+
+    private static Set<String> asked(EcoMove move) {
+        return move.steps().entrySet().stream().filter(e -> e.getValue().state() == State.WANTED)
+                .map(Map.Entry::getKey).collect(Collectors.toCollection(TreeSet::new));
     }
 
     // --- what to move ---
@@ -187,10 +222,7 @@ public final class EcoMoves {
         if (!move.server().equals(server)) {
             return null;   // the other one may have plugins this one hasn't
         }
-        Map<String, Step> others = new LinkedHashMap<>(move.steps());
-        others.values().removeIf(s -> s.state() == State.WANTED);
-        Set<String> asked = new TreeSet<>(move.steps().keySet());
-        asked.removeAll(others.keySet());
+        Set<String> asked = asked(move);
         EcoMove ready = null;
         if (usable.test(move.profile())) {
             ready = prepare(move.player(), move.profile(), asked, key -> move.steps().get(key).mode(), first, move);
@@ -198,13 +230,9 @@ public final class EcoMoves {
         if (ready == null) {
             logger.warning("Nothing was moved of the eco data staff asked for: " + move.player() + " has none of "
                     + asked + " that profile " + move.profile() + " can take.");
-            // what is known of a part that was moved before has to stay known
-            move.steps().forEach((key, step) -> {
-                if (!others.containsKey(key) && !step.moved().equals("0")) {
-                    others.put(key, step.as(State.LEFT));
-                }
-            });
-            store(move, others);
+            Map<String, Step> left = new LinkedHashMap<>(move.steps());
+            asked.forEach(key -> drop(left, key));
+            store(move, left);
         }
         return ready;
     }
@@ -219,7 +247,9 @@ public final class EcoMoves {
         Map<String, PlayerValues.Value> own = eco.stored(player);
         Map<String, PlayerValues.Value> there = eco.stored(target);
         Map<String, Step> steps = was == null ? new LinkedHashMap<>() : new LinkedHashMap<>(was.steps());
-        steps.values().removeIf(s -> s.state() == State.WANTED);
+        if (was != null) {
+            asked(was).forEach(key -> drop(steps, key));
+        }
         boolean any = false;
         for (String key : keys) {
             PlayerValues.Value from = own.get(key);
@@ -229,13 +259,11 @@ public final class EcoMoves {
                 continue;
             }
             String moved = movedAlready(first, was, key, from);
-            Object after = after(from.raw(), moved, mode == Mode.ADD && to != null ? to.raw() : null);
+            Step step = new Step(State.WRITING, mode, from.text(), moved, to == null ? "" : to.text(), "");
+            Object after = after(from.raw(), step.less(), mode == Mode.ADD && to != null ? to.raw() : null);
             if (after != null) {
-                steps.put(key, new Step(State.WRITING, mode, from.text(), moved, to == null ? "" : to.text(),
-                        text(after, from)));
+                steps.put(key, new Step(step.state(), mode, step.own(), moved, step.before(), text(after, from)));
                 any = true;
-            } else if (!moved.equals("0") && was != null && was.steps().containsKey(key)) {
-                steps.put(key, was.steps().get(key).as(State.LEFT));
             }
         }
         if (!any) {
@@ -323,7 +351,7 @@ public final class EcoMoves {
                 continue;
             }
             Object add = step.mode() == Mode.ADD && there.containsKey(key) ? there.get(key).raw() : null;
-            Object after = after(own.get(key).raw(), step.moved(), add);
+            Object after = after(own.get(key).raw(), step.less(), add);
             if (writable && after != null && text(after, own.get(key)).equals(step.after())) {
                 writes.put(key, after);
             }
@@ -349,7 +377,7 @@ public final class EcoMoves {
             if (unchanged && text(there, key).equals(step.after())) {
                 steps.put(key, step.as(State.ARRIVED));
             } else if (unchanged && text(there, key).equals(step.before())) {
-                steps.remove(key);
+                drop(steps, key);
                 logger.severe((writable ? "eco did not save " + key + " on profile " + move.profile() + " of " + player
                         : key + " of " + player + " can't go to profile " + move.profile() + ", which isn't theirs any more")
                         + ". Nothing was moved; it is still under the player's own id.");

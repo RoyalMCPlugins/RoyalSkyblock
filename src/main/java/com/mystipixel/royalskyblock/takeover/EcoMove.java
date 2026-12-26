@@ -65,6 +65,11 @@ public record EcoMove(UUID player, UUID profile, String server, String writer, M
             return state != State.LEFT;
         }
 
+        /** How much of the own value doesn't go to the profile, a plain number. */
+        String less() {
+            return mode == Mode.REPLACE ? "0" : moved;   // what the profile has makes way for all of it
+        }
+
         Step as(State next) {
             return new Step(next, mode, own, moved, before, after);
         }

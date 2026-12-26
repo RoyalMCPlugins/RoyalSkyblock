@@ -43,6 +43,7 @@ class EcoMovesTest {
 
     @BeforeEach
     void setUp() {
+        when(storage.findTakeOver(any())).thenAnswer(call -> first);
         when(storage.findEcoMove(any())).thenAnswer(call -> moves.get(call.<UUID>getArgument(0)));
         when(storage.saveEcoMove(any(), any())).thenAnswer(call -> {
             eco.step();
@@ -325,6 +326,55 @@ class EcoMovesTest {
         login();   // the profile has something
         assertEquals(State.LEFT, moves.get(PLAYER).steps().get(COINS).state());
         assertEquals("1E+2", moves.get(PLAYER).steps().get(COINS).moved());
+    }
+
+    private void grewAfterItWasMoved() {
+        eco.put(TARGET, COINS, 100.0);
+        halfway(State.ARRIVED, 0);
+        eco.put(PLAYER, COINS, 130.0);
+        login();
+        assertEquals(State.LEFT, moves.get(PLAYER).steps().get(COINS).state());
+    }
+
+    @Test
+    void whatIsKnownOfAnEarlierMoveOutlivesCallingARequestOff() {
+        grewAfterItWasMoved();
+        ask(Mode.ADD, COINS);
+        assertTrue(server("a").cancel(PLAYER, false));
+        ask(Mode.ADD, COINS);
+        login();
+        assertEquals(130.0, eco.of(TARGET, COINS));
+        assertEquals(0, eco.of(PLAYER, COINS));
+    }
+
+    @Test
+    void whatIsKnownOfAnEarlierMoveOutlivesARequestThatDidTheRest() {
+        grewAfterItWasMoved();
+        eco.put(PLAYER, LEVEL, 7);
+        ask(Mode.FILL, COINS, LEVEL);
+        login();   // the profile has coins
+        assertEquals(7, eco.of(TARGET, LEVEL));
+        assertEquals("1E+2", moves.get(PLAYER).steps().get(COINS).moved());
+    }
+
+    @Test
+    void replacingPutsAllOfItOnTheProfile() {
+        grewAfterItWasMoved();
+        ask(Mode.REPLACE, COINS);
+        login();
+        assertEquals(130.0, eco.of(TARGET, COINS));
+        assertEquals(0, eco.of(PLAYER, COINS));
+        assertTrue(moves.isEmpty());
+    }
+
+    @Test
+    void whatStaffCalledOffHalfwayDoesNotStartAgainByItself() {
+        first = took("ecoskills", "ecocrates");
+        halfway(State.UNCLEAR, 0);
+        assertTrue(server("a").cancel(PLAYER, false));
+        login();
+        assertEquals(0, eco.of(TARGET, COINS));
+        assertEquals(100.0, eco.of(PLAYER, COINS));
     }
 
     @Test
