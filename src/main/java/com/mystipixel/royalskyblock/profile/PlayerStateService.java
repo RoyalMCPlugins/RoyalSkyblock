@@ -13,6 +13,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -124,6 +125,24 @@ public final class PlayerStateService {
     public @Nullable ProfileData savedData(UUID profileId, UUID player) {
         ProfileData queued = rows.pending(profileId, player);
         return queued != null ? queued : storage.getProfileData(profileId, player);
+    }
+
+    /**
+     * A note as the database holds it: blank if there is none, null if nothing is saved. Throws a StorageException
+     * when it can't be read, or a newer save of the row has not been written. Storage thread.
+     */
+    @Nullable String storedNote(UUID player, UUID profileId, String key) {
+        requireWritten(player, profileId);
+        Map<String, String> stored = storage.getStoredNotes(profileId, player);
+        requireWritten(player, profileId);
+        return stored == null ? null : stored.getOrDefault(key, "");
+    }
+
+    private void requireWritten(UUID player, UUID profileId) {
+        if (rows.pending(profileId, player) != null) {
+            throw new com.mystipixel.royalskyblock.data.StorageException("A save of profile " + profileId + " for "
+                    + player + " is not written yet", null);
+        }
     }
 
     /**
@@ -363,8 +382,13 @@ public final class PlayerStateService {
 
     /** A row holding only {@code items}: what is left of a payout that did not fit. Null on failure. */
     public ProfileData leftoverRow(List<ItemStack> items) {
+        return leftoverRow(items, Map.of());
+    }
+
+    /** As above, with the notes of the row it replaces; null leaves the stored ones. */
+    public ProfileData leftoverRow(List<ItemStack> items, @Nullable Map<String, String> notes) {
         byte[] blob = serialize(items.toArray(new ItemStack[0]));
-        return blob == null ? null : new ProfileData(blob, null, 0, 0f, DEFAULT_MAX_HEALTH, 20, 5f);
+        return blob == null ? null : new ProfileData(blob, null, 0, 0f, DEFAULT_MAX_HEALTH, 20, 5f, notes);
     }
 
     private byte[] serialize(ItemStack[] items) {

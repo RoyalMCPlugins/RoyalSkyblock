@@ -368,6 +368,11 @@ is loaded (from `ProfileSwitchEvent` on). The two are always written together, s
 which of your changes the stored inventory already holds. Set it on the main thread, in the same tick as the items
 it is about; it saves nothing by itself. Use your plugin's name in the key.
 
+`profileNoteOf(UUID player, UUID profile, String key)` (in versions after 2026.52.4) reads a saved note of any of the
+player's profiles from the database and returns a `CompletableFuture<String>`, which completes on the storage thread:
+blank when there is no such note, null when nothing is saved for the player on that profile. It fails when the note
+can't be read or a newer save of that profile isn't written yet; ask again later then.
+
 `hasIslandRights(UUID player, String worldName)` answers whether the player may act as a member in that
 world right now: true outside island worlds, on the island of their active profile when their role may
 build, and for `royalskyblock.bypass`. A coop member who is on another of their profiles is a visitor on
@@ -438,7 +443,8 @@ Bukkit events in `com.mystipixel.royalskyblock.api`, all fired on the main threa
   a crash.
 - `CoopForfeitExpireEvent` (`getProfileId()`, `getFormerMember()`): nobody claimed it in time, or the coop
   was deleted. Delete the former member's data on that profile. Neither event fires if they rejoin first.
-- `CoopPayoutEvent` (`getPlayer()`, `getFromProfile()`, `getToProfile()`): a removed member's savings
+- `CoopPayoutEvent` (`getPlayer()`, `getFromProfile()`, `getToProfile()`, and `getNote(String key)` in versions after
+  2026.52.4 for a profile note that was stored with their items): a removed member's savings
   and items were delivered to their active profile. Move per-member data kept for the coop here. It can
   fire again after a crash, so the move should be safe to repeat.
 - `CoopMemberJoinEvent` (`getProfileId()`, `getMember()`, `getInviter()`): a player accepted an invite.
