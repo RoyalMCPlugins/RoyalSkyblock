@@ -203,7 +203,10 @@ class PayRuleTest {
         when(commands.getCommand("pay")).thenReturn(pay);
         assertTrue(rule.refuse(sender, "/pay Ines 5"));
 
-        when(commands.getCommand("m")).thenReturn(pay);
+        Command currency = mock(Command.class, withSettings().extraInterfaces(PluginIdentifiableCommand.class));
+        when(currency.getName()).thenReturn("m");
+        when(((PluginIdentifiableCommand) currency).getPlugin()).thenReturn(ecoBits);
+        when(commands.getCommand("m")).thenReturn(currency);
         assertTrue(rule.refuse(sender, "/m pay Iris 5"), "a currency called m");
     }
 }
