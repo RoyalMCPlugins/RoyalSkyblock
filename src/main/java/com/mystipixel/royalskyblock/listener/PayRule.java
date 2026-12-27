@@ -13,7 +13,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -132,7 +131,13 @@ final class PayRule {
 
     // "/r pay Alex 5 tomorrow" is a message
     private boolean isChat(String typed) {
-        return !Collections.disjoint(names(typed), CHAT);
+        String word = typed.toLowerCase(Locale.ROOT);
+        Command command = server.getCommandMap().getCommand(word);
+        if (command instanceof PluginIdentifiableCommand owned && owned.getPlugin().getName().equals("EcoBits")) {
+            return false;   // a currency may go by a short word too
+        }
+        return CHAT.contains(word.substring(word.indexOf(':') + 1))
+                || command != null && CHAT.contains(command.getName().toLowerCase(Locale.ROOT));
     }
 
     private Set<String> names(String typed) {
@@ -155,7 +160,8 @@ final class PayRule {
             return server.getOnlinePlayers().stream().filter(player -> !player.equals(sender)).toList();
         }
         OfflinePlayer found = find(typed, payment);
-        List<? extends OfflinePlayer> matches = found != null ? List.of(found) : similar(typed);
+        List<? extends OfflinePlayer> matches = found != null ? List.of(found)
+                : payment.subcommand() ? List.of() : similar(typed);
         return matches.stream().filter(match -> !match.getUniqueId().equals(sender.getUniqueId())).toList();
     }
 
@@ -179,14 +185,13 @@ final class PayRule {
         if (found == null) {
             found = server.getOfflinePlayerIfCached(typed);
         }
-        if (found != null || !PLAYER_NAME.matcher(typed).matches()
-                || !(server.getCommandMap().getCommand(payment.word()) instanceof PluginIdentifiableCommand command)) {
+        if (found != null || !(server.getCommandMap().getCommand(payment.word()) instanceof PluginIdentifiableCommand command)) {
             return found;
         }
         // The server's own list of names is short and forgets, so ask as the command itself is about to. For EcoBits
         // that can be a lookup at Mojang, which no other plugin is made to wait for.
         return switch (command.getPlugin().getName()) {
-            case "EcoBits" -> server.getOfflinePlayer(typed);
+            case "EcoBits" -> PLAYER_NAME.matcher(typed).matches() ? server.getOfflinePlayer(typed) : null;
             case "Essentials" -> essentialsUser(command.getPlugin(), typed);
             default -> null;
         };

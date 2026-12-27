@@ -161,6 +161,7 @@ class PayRuleTest {
         assertTrue(rule.refuse(sender, "/pay ris 5"));
         assertTrue(rule.refuse(sender, "/pay ~irisn 5"));
         assertFalse(rule.refuse(sender, "/pay ~otton 5"));
+        assertFalse(rule.refuse(sender, "/bills pay ris 5"), "only the plain command takes a part of a name");
     }
 
     /** Stands in for the main class of Essentials, asked by name. */
@@ -201,5 +202,8 @@ class PayRuleTest {
         when(((PluginIdentifiableCommand) pay).getPlugin()).thenReturn(ecoBits);
         when(commands.getCommand("pay")).thenReturn(pay);
         assertTrue(rule.refuse(sender, "/pay Ines 5"));
+
+        when(commands.getCommand("m")).thenReturn(pay);
+        assertTrue(rule.refuse(sender, "/m pay Iris 5"), "a currency called m");
     }
 }
