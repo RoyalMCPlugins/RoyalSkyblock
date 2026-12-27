@@ -31,6 +31,17 @@ class MySqlPropertiesTest {
     }
 
     @Test
+    void mariadbIsTheSameAsMysql() {
+        for (String type : new String[]{"mysql", "MariaDB", " mariadb "}) {
+            YamlConfiguration storage = new YamlConfiguration();
+            storage.set("type", type);
+            assertEquals(SqlStorage.Type.MYSQL, SqlSettings.fromConfig(storage, "test", new File(".")).type(), type);
+        }
+        assertEquals(SqlStorage.Type.SQLITE,
+                SqlSettings.fromConfig(new YamlConfiguration(), "test", new File(".")).type());
+    }
+
+    @Test
     void aLineSomeoneChangedStaysAsItIs() {
         assertTrue(url("useSSL=true").endsWith("?useSSL=true"));
         assertTrue(url("").endsWith("?"));

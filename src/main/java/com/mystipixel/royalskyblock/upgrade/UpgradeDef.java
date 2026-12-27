@@ -15,6 +15,7 @@ public final class UpgradeDef {
     private final List<UpgradeTier> tiers; // index 0 = tier 1
     // tiers above this can't be bought (a config value didn't parse), but islands that own them keep them
     private final int purchasableTiers;
+    private final boolean ownEffects;
 
     public UpgradeDef(String key, String displayName, String icon, String description,
                       UpgradeEffect effect, List<UpgradeTier> tiers) {
@@ -23,6 +24,12 @@ public final class UpgradeDef {
 
     public UpgradeDef(String key, String displayName, String icon, String description,
                       UpgradeEffect effect, List<UpgradeTier> tiers, int purchasableTiers) {
+        this(key, displayName, icon, description, effect, tiers, purchasableTiers, false);
+    }
+
+    public UpgradeDef(String key, String displayName, String icon, String description,
+                      UpgradeEffect effect, List<UpgradeTier> tiers, int purchasableTiers, boolean ownEffects) {
+        this.ownEffects = ownEffects;
         this.purchasableTiers = Math.max(0, Math.min(purchasableTiers, tiers.size()));
         this.key = key;
         this.displayName = displayName;
@@ -50,6 +57,11 @@ public final class UpgradeDef {
 
     public UpgradeEffect effect() {
         return effect;
+    }
+
+    /** Whether a tier does something besides {@link #effect()}: an effects chain or unlock-commands. */
+    public boolean ownEffects() {
+        return ownEffects;
     }
 
     public int maxTier() {

@@ -129,6 +129,7 @@ messages:
     not-in-progress: "&7There's no upgrade in progress to skip."
     not-skippable: "&7The wait for &r%upgrade% &7can't be skipped."
     cant-afford: "&cYou can't afford that."
+    not-offered: "&r%upgrade% &7isn't available on this server."
     tier-changed: "&r%upgrade% &7was just upgraded from another server. Take another look."
     failed: "&cCouldn't save that upgrade. Anything you paid was refunded."
 
@@ -540,6 +541,7 @@ messages:
       line: "  &8· &f%world%"
       more: "  &8… and %count% more"
       purge-hint: "&7Move them into the trash: &e/is admin orphans purge"
+      many: "&cThe database knows only &f%known%&c of the stored worlds and not the other &f%count%&c, so nothing was moved. Is storage.type right, or was it changed? If they really are leftovers: &e/is admin orphans purge confirm"
       # %failed% is purged-failures when some couldn't be moved, else empty
       purged: "&aPurged &f%count%&a orphaned world(s) into the trash.%failed%"
       purged-failures: " &c%count% failed: see console."

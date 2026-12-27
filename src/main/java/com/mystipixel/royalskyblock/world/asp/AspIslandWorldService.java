@@ -8,6 +8,7 @@ import com.infernalsuite.asp.api.world.SlimeWorldInstance;
 import com.infernalsuite.asp.api.world.properties.SlimeProperties;
 import com.infernalsuite.asp.api.world.properties.SlimePropertyMap;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
+import com.mystipixel.royalskyblock.data.SqlSettings;
 import com.mystipixel.royalskyblock.world.IslandWorldService;
 import com.mystipixel.royalskyblock.world.WorldArchive;
 import com.mystipixel.royalskyblock.world.asp.loaders.RsbFileLoader;
@@ -393,17 +394,15 @@ public final class AspIslandWorldService implements IslandWorldService {
     }
 
     private SlimeLoader buildLoader() {
-        String source = plugin.conf().getString("world.slime-data-source", "file").toLowerCase();
-        switch (source) {
-            case "mysql" -> {
-                return mysqlLoader();
-            }
-            case "mongo" -> throw new IllegalStateException(
-                    "world.slime-data-source 'mongo' is not wired yet: use 'file' or 'mysql'.");
-            default -> {
-                return new RsbFileLoader(worldFolder());
-            }
+        String source = plugin.conf().getString("world.slime-data-source", "file");
+        if (SqlSettings.isMysql(source)) {
+            return mysqlLoader();
         }
+        if (source.trim().equalsIgnoreCase("mongo")) {
+            // older READMEs offered it; opening islands from files instead would show empty ones
+            throw new IllegalStateException("world.slime-data-source 'mongo' is not supported: use 'file' or 'mysql'.");
+        }
+        return new RsbFileLoader(worldFolder());
     }
 
     private File worldFolder() {
@@ -422,7 +421,7 @@ public final class AspIslandWorldService implements IslandWorldService {
                     my.getString("database", "royalskyblock"),
                     my.getString("username", "root"),
                     my.getString("password", ""),
-                    com.mystipixel.royalskyblock.data.SqlSettings.mysqlProperties(my),
+                    SqlSettings.mysqlProperties(my),
                     my.getInt("pool-size", 10));
         } catch (Exception e) {
             throw new IllegalStateException("Could not connect the RoyalSkyblock MySQL slime loader.", e);

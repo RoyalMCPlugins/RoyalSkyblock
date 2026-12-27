@@ -4,7 +4,6 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
-import java.util.Locale;
 import java.util.Properties;
 
 /**
@@ -30,12 +29,17 @@ public record SqlSettings(SqlStorage.Type type, String jdbcUrl, String driver, S
         return configured.equals(OLD_DEFAULT_PROPERTIES) ? DEFAULT_PROPERTIES : configured;
     }
 
+    /** Whether a {@code storage.type} or {@code world.slime-data-source} names the database; mariadb is the same thing. */
+    public static boolean isMysql(String configured) {
+        String value = configured.trim();
+        return value.equalsIgnoreCase("mysql") || value.equalsIgnoreCase("mariadb");
+    }
+
     public static SqlSettings fromConfig(ConfigurationSection storage, String serverId, File dataFolder) {
         if (storage == null) {
             storage = new YamlConfiguration();
         }
-        String rawType = storage.getString("type", "SQLITE").toUpperCase(Locale.ROOT);
-        if ("MYSQL".equals(rawType)) {
+        if (isMysql(storage.getString("type", "SQLITE"))) {
             ConfigurationSection my = storage.getConfigurationSection("mysql");
             if (my == null) {
                 my = storage.createSection("mysql");

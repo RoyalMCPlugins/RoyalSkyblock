@@ -2,6 +2,7 @@ package com.mystipixel.royalskyblock.config;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.currency.Cost;
+import com.mystipixel.royalskyblock.data.SqlSettings;
 import com.mystipixel.royalskyblock.gui.GuiManager;
 import com.mystipixel.royalskyblock.island.WorldEditSchematics;
 import com.mystipixel.royalskyblock.upgrade.UpgradeDef;
@@ -63,18 +64,29 @@ public final class ConfigValidator {
         List<String> warnings = new ArrayList<>();
         FileConfiguration cfg = plugin.conf();
 
-        String storage = cfg.getString("storage.type", "sqlite").toLowerCase(Locale.ROOT);
-        if (!Set.of("sqlite", "mysql", "eco").contains(storage)) {
-            warnings.add("storage.type '" + storage + "' is invalid; use 'sqlite', 'mysql', or 'eco'.");
+        String storage = cfg.getString("storage.type", "sqlite").trim().toLowerCase(Locale.ROOT);
+        if (!Set.of("sqlite", "mysql", "mariadb", "eco").contains(storage)) {
+            warnings.add("storage.type '" + storage + "' is invalid; use 'sqlite', 'mysql' (or 'mariadb'), or 'eco'."
+                    + " Using sqlite until it is fixed.");
         }
-        String worldSrc = cfg.getString("world.slime-data-source", "file").toLowerCase(Locale.ROOT);
-        if (!Set.of("file", "mysql", "mongo").contains(worldSrc)) {
-            warnings.add("world.slime-data-source '" + worldSrc + "' is invalid; use 'file', 'mysql', or 'mongo'.");
+        String worldSrc = cfg.getString("world.slime-data-source", "file").trim().toLowerCase(Locale.ROOT);
+        if (!Set.of("file", "mysql", "mariadb").contains(worldSrc)) {
+            warnings.add("world.slime-data-source '" + worldSrc + "' is invalid; use 'file' or 'mysql' (or 'mariadb').");
         }
-        if (storage.equals("mysql") && worldSrc.equals("file")) {
+        if (SqlSettings.isMysql(storage) && worldSrc.equals("file")) {
             warnings.add("storage.type is mysql but world.slime-data-source is file: island blocks stay on this"
                     + " server's disk. If several servers share this database, set world.slime-data-source to"
                     + " mysql too, or an island hosted on another server opens there with its blocks missing.");
+        }
+
+        // nothing ever read this one; it shipped until 2026.52.5
+        int maxMembers = cfg.getInt("coop.max-members", 4);
+        int startingLimit = cfg.getInt("island.starting-member-limit", 4);
+        // the shipped 4 is in every older config, so that one says nothing about what the owner wants
+        if (startingLimit != 4 && startingLimit != maxMembers) {
+            warnings.add("island.starting-member-limit does nothing. An island starts with room for coop.max-members"
+                    + " (" + maxMembers + ") players, plus its coop-slots upgrade: set that one, and delete"
+                    + " island.starting-member-limit.");
         }
 
         String borderColor = cfg.getString("island.border.color", "blue").toLowerCase(Locale.ROOT);
@@ -125,7 +137,7 @@ public final class ConfigValidator {
             var pinned = upgradesMenu.namedContentSlots();
             List<String> unpinned = new ArrayList<>();
             for (var def : plugin.upgrades().all()) {
-                if (!pinned.containsKey(def.key().toLowerCase(Locale.ROOT))) {
+                if (!plugin.upgrades().grantsNothing(def) && !pinned.containsKey(def.key().toLowerCase(Locale.ROOT))) {
                     unpinned.add(def.key());
                 }
             }
@@ -138,6 +150,15 @@ public final class ConfigValidator {
         }
 
         checkGeneratorTiers(warnings);
+        for (UpgradeDef def : plugin.upgrades().all()) {
+            if (plugin.upgrades().grantsNothing(def)) {
+                // no warning: the track ships with the plugin, and most servers have no minions
+                plugin.getLogger().info("The upgrade '" + def.key() + "' is not offered to players: nothing on this"
+                        + " server grants minion slots. It needs EcoMinions, and the EcoMinions extension with"
+                        + " its island-limit on. If your own"
+                        + " plugin reads the tier, set the track's effect to none.");
+            }
+        }
 
         // An unresolved starter schematic silently falls back to the built-in generator; say so at boot.
         String schematic = cfg.getString("island.starter.schematic", "");

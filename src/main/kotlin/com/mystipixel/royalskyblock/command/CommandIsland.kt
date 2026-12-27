@@ -17,8 +17,8 @@ import java.util.Locale
  * gating (with `messages.no-permission` / `messages.not-player` from lang.yml), dispatch and
  * subcommand completion. This file is the command tree; the behaviour lives in [IslandCommand].
  *
- * A subcommand declares its own permission only where the handler enforces one; everything else needs
- * `royalskyblock.use`. Never pass `""`: eco checks the string as given, and Bukkit treats an unknown
+ * A subcommand declares its own permission where plugin.yml has one for it; everything else needs
+ * `royalskyblock.use`. Menus that can be reached from another menu check it again (GuiManager.PERMISSIONS). Never pass `""`: eco checks the string as given, and Bukkit treats an unknown
  * permission as op-only.
  *
  * `profile` and `admin` route their own second level, since their handlers read the full argument array.
@@ -34,8 +34,8 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin, integrations: Integ
         // plain actions, in the order /is help lists them
         leaf("menu") { s, _ -> handlers.handleMenu(s) }
         leaf("create", permission = "royalskyblock.create") { s, _ -> handlers.handleCreate(s) }
-        leaf("home") { s, _ -> handlers.handleHome(s) }
-        leaf("go") { s, _ -> handlers.handleHome(s) }
+        leaf("home", permission = "royalskyblock.home") { s, _ -> handlers.handleHome(s) }
+        leaf("go", permission = "royalskyblock.home") { s, _ -> handlers.handleHome(s) }
         leaf("visit", permission = "royalskyblock.visit", complete = ::onlinePlayers) { s, a ->
             handlers.handleVisit(s, a)
         }
@@ -48,12 +48,12 @@ class CommandIsland(private val plugin: RoyalSkyblockPlugin, integrations: Integ
         leaf("chat") { s, a -> handlers.handleChat(s, a) }
         leaf("members") { s, _ -> handlers.handleMembers(s) }
         leaf("manage") { s, _ -> handlers.handleManage(s) }
-        leaf("bank") { s, _ -> handlers.handleBank(s) }
+        leaf("bank", permission = "royalskyblock.bank") { s, _ -> handlers.handleBank(s) }
         leaf("top") { s, _ -> handlers.handleTop(s) }
         leaf("perks") { s, _ -> handlers.handlePerks(s) }
         leaf("settings", permission = "royalskyblock.settings") { s, _ -> handlers.handleSettings(s) }
-        leaf("upgrade") { s, _ -> handlers.handleUpgrades(s) }
-        leaf("upgrades") { s, _ -> handlers.handleUpgrades(s) }
+        leaf("upgrade", permission = "royalskyblock.upgrade") { s, _ -> handlers.handleUpgrades(s) }
+        leaf("upgrades", permission = "royalskyblock.upgrade") { s, _ -> handlers.handleUpgrades(s) }
         leaf("sethome") { s, _ -> handlers.handleSetSpawn(s, false) }
         leaf("setspawn") { s, _ -> handlers.handleSetSpawn(s, false) }
         leaf("setguestspawn") { s, _ -> handlers.handleSetSpawn(s, true) }
