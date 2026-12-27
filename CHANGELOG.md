@@ -1,3 +1,31 @@
+## 2026.52.4 - 2026-12-26
+
+Players who are new to RoyalSkyblock now keep what they had in the eco plugins, and our other plugins can keep their data per profile.
+
+### Before you update
+- **Back up first.** Copy `plugins/RoyalSkyblock/`, your database, your islands and eco's player data. A SQLite or MySQL database is upgraded at the first start (from version 8 to 11), and older versions refuse to open it afterwards. The only way back is to restore the backup, eco's data included.
+- Servers that share one MySQL database have to be stopped and updated together.
+- **Update these too, if you use them:** royalskyblock-extensions 2026.52.2, RoyalGarden 2026.52.2, RoyalLevels 2026.52.3, RoyalTrade 2026.52.2, RoyalBazaar 2026.52.4, RoyalAuctions 2026.52.3, RoyalSacks 2026.52.3, RoyalWardrobe 2026.52.3, RoyalContests 2026.52.2, RoyalRegen 2026.52.2, RoyalVotes 2026.52.2, RoyalHunger 2026.52.2 and EconGuard 2026.52.2. Read the notes of each one.
+- **On by default:** when a player gets their very first profile, their coins, skills, pets and other eco data move to it, once, while they log in. This needs eco 2026.48 or newer and `profiles.eco-resolver` on (the default). Players who already have a profile keep everything as it is.
+- **Is eco's data in a shared database (MySQL, MongoDB)?** Then nothing moves by itself, and new players start at zero. To move it, set `profiles.take-over-eco-data: true` **before players join**. Do this only if no server without RoyalSkyblock uses that database. The default is `auto`, and `false` turns the move off.
+- Don't run RoyalBank next to RoyalSkyblock, which has its own bank per profile. The console now warns about it.
+- New settings are added to your `config.yml` at the first start.
+- **Removing RoyalSkyblock:** nothing is deleted when you take the jar out, but islands, bank money, the eco data of all profiles and the items on a player's other profiles can't be reached without it. Put it back and the profiles are as they were. What players earn in the eco plugins in between does not reach a profile. The README has more under "Removing RoyalSkyblock".
+- Other Royal plugins that keep data per profile stay closed while RoyalSkyblock is missing. If it is gone for good, staff confirm that with the command in their notes. **Only confirm when no server on that database runs RoyalSkyblock any more.**
+
+### Features
+- `/is admin ecodata <player>` shows eco data from before a player's profiles. Add `move <key|all>` to move it to their oldest profile that isn't Ironman. It happens when they next log in to that server.
+- If an eco plugin was missing at a player's first login, its data follows at the next login with the plugin back, unless the profile already has some of it.
+- What a player carried while the server ran without RoyalSkyblock is put aside, if they were online there at least once since this update. So is what they still had on another server from before RoyalSkyblock. Staff see it with `/is admin items <player>` and hand it over with `give` at the end.
+- `/is admin worlds copy <file-to-mysql|mysql-to-file>` copies island and Garden worlds after you change `world.slime-data-source` and restart. Run it before anyone joins. The originals stay.
+- With `world.slime-data-source: mysql`, deleted islands go to a trash in the database, so every server can list and restore them. Archives in the `trash/` folder still work.
+- `network.enabled` now works together with RoyalGarden 2026.52.2. RoyalGarden needs `storage.type: mysql` in its own `config.yml` on every server.
+- EconGuard 2026.52.2 shows which profile the money was on. A claim of what a former coop member left behind is listed as `coop-claimed`.
+- **For developers of other plugins:** the new guide [PER-PROFILE.md](https://github.com/RoyalMCPlugins/RoyalSkyblock/blob/main/PER-PROFILE.md) shows step by step how to keep your data per profile. New in the API: `payIntoBank` and `islandMayTake`.
+
+### Not tested
+- Changing servers through BungeeCord (only Velocity), and MariaDB (only MySQL 8.4).
+
 ## 2026.52.3 - 2026-12-25
 
 A small safety release. We recommend updating soon.
