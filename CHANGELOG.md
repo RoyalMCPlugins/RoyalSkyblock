@@ -1,3 +1,19 @@
+## 2026.52.3 - 2026-12-25
+
+A small safety release. We recommend updating soon.
+
+### Before you update
+- Back up `plugins/RoyalSkyblock/`, your database and your islands, as before any update. This version changes no settings and no database tables, so you can go back to 2026.52.2.
+- Coming from a version older than 2026.52.2? Read the 2026.52.2 notes first. That update upgrades the database.
+- Servers that share one MySQL database should be updated together.
+
+### Fixes
+- When a player joins and gets a new profile, their items, XP and coins are handled more safely, so everything ends up in one place.
+- If a new profile can't be saved to the database, it is not used. Before, a player could end up on a profile that was not stored.
+
+### Setup tip for networks
+- Adding RoyalSkyblock to a network whose servers already have their own player files? Back up those files on every server first. A player's first profile takes over what they carry on the server they join first. When they first join another server, the inventory of the profile replaces what that server had stored for them.
+
 ## 2026.52.2 - 2026-12-25
 
 ### Before you update
