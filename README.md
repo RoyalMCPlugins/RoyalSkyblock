@@ -369,7 +369,7 @@ which of your changes the stored inventory already holds. Set it on the main thr
 it is about; it saves nothing by itself. Use your plugin's name in the key.
 
 `profileNoteOf(UUID player, UUID profile, String key)` (in versions after 2026.52.4) reads a saved note of any of the
-player's profiles from the database and returns a `CompletableFuture<String>`, which completes on the storage thread:
+player's profiles from the database (the player has to be online on this server) and returns a `CompletableFuture<String>`, which completes on the storage thread:
 blank when there is no such note, null when nothing is saved for the player on that profile. It fails when the note
 can't be read or a newer save of that profile isn't written yet; ask again later then.
 
