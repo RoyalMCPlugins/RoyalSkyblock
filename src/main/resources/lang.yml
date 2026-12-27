@@ -491,6 +491,7 @@ messages:
       both: "&eThe profile has a value too. &7Add &fadd&7 to put both together (numbers only) or &freplace&7 to overwrite the profile's."
       not-a-number: "&c%key% isn't a number, so it can only replace what the profile has."
       nothing-to-move: "&cNothing to move: &7%player% has no &f%key%&7 waiting, or the profile has a value for it already."
+      nothing-to-move-all: "&cNothing to move: &7the profile has a value for everything of %player%'s already."
       confirm: "&eThis goes to profile &f%profile%&e and empties the other side. &7Look first: if this server ever ran with profiles.eco-resolver off, it can be a copy of what a profile has already. Go ahead: &f%command%"
       asked: "&a%count% value(s) will be moved when &f%player%&a next logs in to this server."
       busy: "&cSomething is on its way for %player% already. &7Look: &e/is admin ecodata %player%&7, call it off: &e/is admin ecodata %player% cancel"

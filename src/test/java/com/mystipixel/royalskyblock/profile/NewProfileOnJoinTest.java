@@ -204,6 +204,30 @@ class NewProfileOnJoinTest {
         assertFalse(profiles.refused(PLAYER));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aCoopPayoutTellsTheNotesStoredWithIt(boolean rowLeft) {
+        Profile solo = new Profile(UUID.randomUUID(), PLAYER, "Apple", Gamemode.SOLO, 0);
+        solo.putMember(new ProfileMember(PLAYER, "Alex", IslandRole.OWNER, 0));
+        UUID coop = UUID.randomUUID();
+        when(storage.getProfile(solo.id())).thenReturn(solo);
+        when(storage.getActiveProfile(PLAYER)).thenReturn(solo.id());
+        when(storage.getCoopPayouts(PLAYER)).thenReturn(List.of(coop));
+        when(plugin.messages().raw(any(String.class))).thenReturn("");
+        ProfileData row = new ProfileData(null, null, 0, 0f, 20, 20, 5f, Map.of("garden:seq", "7"));
+        when(state.savedData(coop, PLAYER)).thenReturn(rowLeft ? row : null);
+        when(state.itemsOf(row)).thenReturn(List.of());
+        org.bukkit.plugin.PluginManager events = mock(org.bukkit.plugin.PluginManager.class);
+        bukkit.when(Bukkit::getPluginManager).thenReturn(events);
+
+        profiles.deliverCoopPayouts(player);
+
+        ArgumentCaptor<com.mystipixel.royalskyblock.api.CoopPayoutEvent> fired =
+                ArgumentCaptor.forClass(com.mystipixel.royalskyblock.api.CoopPayoutEvent.class);
+        verify(events).callEvent(fired.capture());
+        assertEquals(rowLeft ? "7" : null, fired.getValue().getNote("garden:seq"));
+    }
+
     private void join(boolean preload) {
         if (preload) {
             profiles.preload(PLAYER);

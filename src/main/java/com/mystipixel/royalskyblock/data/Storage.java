@@ -17,8 +17,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Everything RoyalSkyblock persists. Implemented by {@link SqlStorage} (SQLite/MySQL) and
@@ -176,6 +178,20 @@ public interface Storage {
     @Nullable ProfileData getProfileData(UUID profileId, UUID playerUuid);
 
     boolean saveProfileData(UUID profileId, UUID playerUuid, ProfileData data);
+
+    /**
+     * Whether the row {@link #saveProfileData} wrote last is in the database, for a store that writes later than it
+     * returns. Never completes exceptionally.
+     */
+    default CompletableFuture<Boolean> profileDataLanded(UUID profileId, UUID playerUuid) {
+        return CompletableFuture.completedFuture(true);
+    }
+
+    /** Other plugins' notes as the database holds them; null when there is no row. Throws when it can't be read. */
+    default @Nullable Map<String, String> getStoredNotes(UUID profileId, UUID playerUuid) {
+        ProfileData row = getProfileData(profileId, playerUuid);
+        return row == null ? null : row.notes();
+    }
 
     void deleteProfileData(UUID profileId, UUID playerUuid);
 

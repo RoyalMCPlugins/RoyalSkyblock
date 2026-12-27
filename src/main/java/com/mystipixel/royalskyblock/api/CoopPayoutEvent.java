@@ -4,7 +4,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -22,8 +24,15 @@ public final class CoopPayoutEvent extends Event {
     private final Player player;
     private final UUID fromProfile;
     private final UUID toProfile;
+    private final @Nullable Map<String, String> notes;
 
     public CoopPayoutEvent(Player player, UUID fromProfile, UUID toProfile) {
+        this(player, fromProfile, toProfile, null);
+    }
+
+    /** @param notes what was kept with the row that was handed over, null if that isn't known */
+    public CoopPayoutEvent(Player player, UUID fromProfile, UUID toProfile, @Nullable Map<String, String> notes) {
+        this.notes = notes == null ? null : Map.copyOf(notes);
         this.player = player;
         this.fromProfile = fromProfile;
         this.toProfile = toProfile;
@@ -41,6 +50,14 @@ public final class CoopPayoutEvent extends Event {
     /** The player's active profile, which received the payout. Never an Ironman profile. */
     public UUID getToProfile() {
         return toProfile;
+    }
+
+    /**
+     * A note ({@link RoyalSkyblockApi#setProfileNote}) as it was stored with what was handed over; the coop's own
+     * row is gone by now. Blank if there was none, null if it isn't known, such as when no row was left.
+     */
+    public @Nullable String getNote(String key) {
+        return notes == null || key == null ? null : notes.getOrDefault(key, "");
     }
 
     @Override

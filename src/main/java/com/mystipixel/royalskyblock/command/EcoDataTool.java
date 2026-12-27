@@ -153,7 +153,8 @@ final class EcoDataTool {
             keys.add(request.key());
         }
         if (keys.isEmpty()) {
-            say(sender, "nothing-to-move", "player", name, "key", request.key());
+            say(sender, request.key().equals("all") ? "nothing-to-move-all" : "nothing-to-move",
+                    "player", name, "key", request.key());
             return;
         }
         EcoMove.Mode mode = EcoMove.Mode.FILL;
