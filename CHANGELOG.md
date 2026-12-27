@@ -1,3 +1,21 @@
+## 2026.52.5 - 2026-12-27
+
+Players on an Ironman profile can no longer be paid by others.
+
+### Before you update
+- Back up `plugins/RoyalSkyblock/`, your database and your islands, as before any update. This version changes no settings and no database tables, so you can go back to 2026.52.4.
+- Coming from a version older than 2026.52.4? Read the 2026.52.4 notes first. That update upgrades the database.
+- Servers that share one MySQL database should be updated together.
+- **Payments work differently now.** When a gamemode has `pay` in its `blocked-commands`, its players can't pay or be paid, online or offline. Ironman has it by default. If you don't want this rule, take `pay` out of `gamemodes/ironman.yml` and run `/is reload`.
+
+### Features
+- The `pay` rule covers `/pay` of EcoBits and EssentialsX, and also `/ecobits pay` and the commands of single currencies, such as `/coins pay`. Commands of other plugins in the form `/<command> pay <player> <amount>` follow the same rule. The sender is told why, and no money moves.
+- Players with `royalskyblock.gamemode.bypass` can still be paid while they are online.
+- **For developers of other plugins:** `profileNoteOf` reads a saved note of any profile of a player who is online on this server, and `CoopPayoutEvent` has `getNote`. With `storage.type: eco`, `savePlayerNowAsync` answers true once the save is in eco's database, and false if that can't be confirmed within about 10 seconds.
+
+### Fixes
+- `/is admin ecodata <player> move all` says clearly when there is nothing left to move.
+
 ## 2026.52.4 - 2026-12-26
 
 Players who are new to RoyalSkyblock now keep what they had in the eco plugins, and our other plugins can keep their data per profile.
