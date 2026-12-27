@@ -14,6 +14,7 @@ import com.mystipixel.royalskyblock.data.SqliteMigration
 import com.mystipixel.royalskyblock.data.Storage
 import com.mystipixel.royalskyblock.gui.GuiManager
 import com.mystipixel.royalskyblock.hooks.CombatLevelSource
+import com.mystipixel.royalskyblock.hooks.EcoPlayerValues
 import com.mystipixel.royalskyblock.hooks.EcoProfileBridge
 import com.mystipixel.royalskyblock.hooks.EconGuardHook
 import com.mystipixel.royalskyblock.hooks.EcoProfileResolver
@@ -61,6 +62,8 @@ import com.mystipixel.royalskyblock.profile.SaveRotation
 import com.mystipixel.royalskyblock.simulation.AgeCropSimulator
 import com.mystipixel.royalskyblock.simulation.IslandScanner
 import com.mystipixel.royalskyblock.simulation.StackingPlantSimulator
+import com.mystipixel.royalskyblock.takeover.EcoMoves
+import com.mystipixel.royalskyblock.takeover.EcoTakeOver
 import com.mystipixel.royalskyblock.upgrade.UpgradeManager
 import com.mystipixel.royalskyblock.util.ReloadSafeTasks
 import com.mystipixel.royalskyblock.world.IslandWorldRules
@@ -131,6 +134,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     // wallet lookups for the bank "deposit all"
     private var vaultHook: VaultHook? = null
     private var ecoBridge: EcoProfileBridge? = null
+    private var foreignItems: ForeignItemListener? = null
     private var messageManager: MessageManager? = null
     private var guiManager: GuiManager? = null
     // resolves every placeholder; independent of PlaceholderAPI, both front ends share it
@@ -358,12 +362,15 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         this.unloadService = IslandUnloadService(this)
         this.islandScanner = IslandScanner(this)
         this.profileManager = ProfileManager(this, store, stateService)
+        if (ecoBridge!!.isResolverActive) {
+            setUpEcoTakeOver(store, profileManager!!)
+        }
         if (conf().getBoolean("network.enabled", false)) {
             this.playerSwitches = PlayerSwitches.create(this)
         }
         this.bankLevels = BankLevelManager(this)
         this.bankService = BankService(this, bankLevels, vaultHook)
-        EconGuardHook.resolve(logger)?.let {
+        EconGuardHook.resolve({ profiles().loadedActiveProfileId(it) }, logger)?.let {
             bankService!!.setAuditSink(it)
             currencyService!!.setReport(it)
         }
@@ -398,7 +405,13 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         server.pluginManager.registerEvents(VoidListener(this), this)
         server.pluginManager.registerEvents(CommandGateListener(this), this)
         server.pluginManager.registerEvents(FlowLimiterListener(this), this)
-        server.pluginManager.registerEvents(ForeignItemListener(this), this)
+        val foreign = ForeignItemListener(this)
+        this.foreignItems = foreign
+        server.pluginManager.registerEvents(foreign, this)
+        if (server.pluginManager.getPlugin("RoyalBank") != null) {
+            logger.warning("RoyalBank is installed too. RoyalSkyblock has its own bank with an account per profile, and " +
+                "the two are not meant to run together: see \"RoyalBank\" in the README.")
+        }
         server.pluginManager.registerEvents(guiManager!!, this)
         server.pluginManager.registerEvents(borderService!!, this)
 
@@ -477,6 +490,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
         // pick up island and profile changes made by other servers on a shared database
         islandManager?.startVersionPoll(100L)
         profileManager?.startVersionPoll(100L)
+        server.scheduler.runTaskTimer(this, Runnable { profileManager?.setAside()?.tick() }, 20L, 20L)
         // live upgrade-menu countdowns (no-op when nothing is cooking)
         server.scheduler.runTaskTimer(this, Runnable { guiManager?.tickOpenMenus() }, 20L, 20L)
         // background level refresh for occupied islands (0 = off)
@@ -698,6 +712,7 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
             }
         }
         dbExecutor = null
+        bankService?.finishPending()   // what was still in the queue above when it gave up waiting
         playerSwitches?.close()
         // the writes above are done, but the tick that would hand out their outcome never comes
         profileManager?.finishAnswers()
@@ -955,6 +970,19 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     /** eco loads extensions before the plugin is enabled. */
     fun hasExtension(name: String): Boolean = extensionLoader.loadedExtensions.any { it.name == name }
 
+    /**
+     * Whether RoyalGarden keeps its Gardens where several servers can share them. Asked by reflection: it is updated
+     * separately, and older versions can't.
+     */
+    fun gardensAreShared(): Boolean {
+        val garden = extensionLoader.loadedExtensions.firstOrNull { it.name == "RoyalGarden" } ?: return false
+        return try {
+            garden.javaClass.getMethod("sharedBetweenServers").invoke(garden) == true
+        } catch (_: ReflectiveOperationException) {
+            false
+        }
+    }
+
     /** Sends players after islands open on another server; null when [network] is. */
     fun travel(): IslandTravel? = islandTravel
 
@@ -966,6 +994,34 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     fun isWorldBackendReady(): Boolean = worldBackendReady
 
     fun eco(): EcoProfileBridge = ecoBridge!!
+
+    fun foreignItems(): ForeignItemListener? = foreignItems
+
+    private fun setUpEcoTakeOver(store: Storage, profiles: ProfileManager) {
+        val values = EcoPlayerValues.of(server.pluginManager.getPlugin("eco"))
+        if (values == null) {
+            logger.warning("What players have in eco from before RoyalSkyblock can't be moved to their first profile " +
+                "with this eco version.")
+            return
+        }
+        val setting = { conf().getString("profiles.take-over-eco-data", "auto")!!.lowercase() }
+        if (values.shared() && setting() != "true" && setting() != "false") {
+            logger.warning("eco keeps its data in a shared database, so coins, skills and the like that players had " +
+                "before RoyalSkyblock are not moved to their first profile: a server without RoyalSkyblock may be " +
+                "using them. If none does, set profiles.take-over-eco-data to true before players join: it only " +
+                "works for a player's very first profile. Set it to false to hide this.")
+        }
+        val automatic = {
+            when (setting()) {
+                "true" -> true
+                "false" -> false
+                else -> !values.shared()
+            }
+        }
+        val serverId = (store as? SqlStorage)?.serverId() ?: ""
+        profiles.setTakeOver(EcoTakeOver(values, store, automatic, serverId, logger))
+        profiles.setEcoMoves(EcoMoves(values, store, automatic, serverId, logger))
+    }
 
     fun ecoSlot(player: UUID): Int = ecoSlot.getOrDefault(player, 1)
 

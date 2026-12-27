@@ -10,6 +10,8 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.mystipixel.royalcommon.storage.Dialect;
 import com.mystipixel.royalcommon.storage.DuplicateServerCheck;
@@ -52,7 +54,7 @@ public final class SqlStorage implements Storage {
     private final SqlSettings settings;
     private final Logger logger;
 
-    static final int SCHEMA_VERSION = 8;
+    static final int SCHEMA_VERSION = 11;
     /** Seconds a MySQL statement waits for a row lock another connection holds. */
     static final int LOCK_WAIT_SECONDS = 5;
     // a player's row may sit ACTIVE this long without a heartbeat before another server treats it as abandoned
@@ -174,6 +176,15 @@ public final class SqlStorage implements Storage {
             }
             if (from < 8) {
                 createNetworkTables(c);
+            }
+            if (from < 9) {
+                createTakeOverTable(c);
+            }
+            if (from < 10) {
+                createBankReferenceTable(c);
+            }
+            if (from < 11) {
+                createEcoMoveTable(c);
             }
         });
         if (before < SCHEMA_VERSION) {
@@ -341,6 +352,41 @@ public final class SqlStorage implements Storage {
                     + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
         }
         createIndexIfMissing(c, "idx_coop_history_profile", "coop_history", "profile_id, id");
+    }
+
+    // see bankTransactionOnce
+    private void createBankReferenceTable(Connection c) throws SQLException {
+        String text = (mysql() ? "VARCHAR(255)" : "TEXT") + " NOT NULL";
+        String reference = (mysql() ? "VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin" : "TEXT") + " NOT NULL";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS bank_references (account_id " + text + ", reference "
+                    + reference + ", amount " + (mysql() ? "DOUBLE" : "REAL") + " NOT NULL, created_at "
+                    + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL, PRIMARY KEY (account_id, reference))");
+        }
+    }
+
+    // see TakeOver
+    private void createTakeOverTable(Connection c) throws SQLException {
+        String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String text = mysql() ? "MEDIUMTEXT" : "TEXT";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS eco_take_overs (player_uuid " + id + " PRIMARY KEY, profile_id "
+                    + id + ", server_id " + (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL, moved " + text
+                    + ", plugins " + text + ", done " + (mysql() ? "INT" : "INTEGER") + " NOT NULL DEFAULT 0"
+                    + ", created_at " + (mysql() ? "BIGINT" : "INTEGER") + " NOT NULL)");
+        }
+    }
+
+    // see EcoMove
+    private void createEcoMoveTable(Connection c) throws SQLException {
+        String id = (mysql() ? "VARCHAR(36)" : "TEXT") + " NOT NULL";
+        String server = (mysql() ? "VARCHAR(64)" : "TEXT") + " NOT NULL";
+        try (Statement s = c.createStatement()) {
+            s.executeUpdate("CREATE TABLE IF NOT EXISTS eco_moves (player_uuid " + id + " PRIMARY KEY, profile_id " + id
+                    + ", server_id " + server + ", writer_id " + server + ", steps "
+                    + (mysql() ? "MEDIUMTEXT" : "TEXT") + " NOT NULL, updated_at " + (mysql() ? "BIGINT" : "INTEGER")
+                    + " NOT NULL)");
+        }
     }
 
     // see PlayerSessions; the invites are used without a proxy too
@@ -1204,6 +1250,104 @@ public final class SqlStorage implements Storage {
         }
     }
 
+    @Override
+    public @Nullable TakeOver findTakeOver(UUID player) {
+        try (Connection c = dataSource.getConnection()) {
+            return findTakeOver(c, player);
+        } catch (SQLException e) {
+            throw new StorageException("Could not load what the first profile of " + player + " took over", e);
+        }
+    }
+
+    private static @Nullable TakeOver findTakeOver(Connection c, UUID player) throws SQLException {
+        try (PreparedStatement st = c.prepareStatement(
+                "SELECT profile_id, server_id, moved, plugins, done FROM eco_take_overs WHERE player_uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? TakeOver.read(player, UUID.fromString(rs.getString("profile_id")),
+                        rs.getString("server_id"), rs.getString("moved"), rs.getString("plugins"),
+                        rs.getInt("done") != 0) : null;
+            }
+        }
+    }
+
+    @Override
+    public TakeOver addTakeOver(TakeOver takeOver) {
+        String sql = (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE") + " INTO eco_take_overs"
+                + " (player_uuid, profile_id, server_id, moved, plugins, done, created_at) VALUES (?,?,?,?,?,?,?)";
+        try (Connection c = dataSource.getConnection()) {
+            try (PreparedStatement st = c.prepareStatement(sql)) {
+                bind(st, takeOver.player(), takeOver.profile(), takeOver.server(), takeOver.movedText(),
+                        takeOver.pluginsText(), takeOver.done() ? 1L : 0L, System.currentTimeMillis());
+                st.executeUpdate();
+            }
+            TakeOver stored = findTakeOver(c, takeOver.player());
+            if (stored == null || stored.profile().equals(takeOver.profile()) && !stored.equals(takeOver)) {
+                throw new SQLException("it did not read back as it was written");
+            }
+            return stored;
+        } catch (SQLException e) {
+            throw new StorageException("Could not store what the first profile of " + takeOver.player()
+                    + " takes over", e);
+        }
+    }
+
+    @Override
+    public void updateTakeOver(TakeOver takeOver) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "UPDATE eco_take_overs SET moved = ?, plugins = ?, done = ? WHERE player_uuid = ?")) {
+            bind(st, takeOver.movedText(), takeOver.pluginsText(), takeOver.done() ? 1L : 0L, takeOver.player());
+            st.executeUpdate();
+        } catch (SQLException e) {
+            throw new StorageException("Could not update what the first profile of " + takeOver.player()
+                    + " took over", e);
+        }
+    }
+
+    @Override
+    public @Nullable EcoMove findEcoMove(UUID player) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "SELECT profile_id, server_id, writer_id, steps, updated_at FROM eco_moves WHERE player_uuid = ?")) {
+            st.setString(1, player.toString());
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? EcoMove.read(player, UUID.fromString(rs.getString("profile_id")),
+                        rs.getString("server_id"), rs.getString("writer_id"), rs.getString("steps"), rs.getLong("updated_at")) : null;
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not load the eco data on its way for " + player, e);
+        }
+    }
+
+    @Override
+    public boolean saveEcoMove(EcoMove move, @Nullable EcoMove was) {
+        String sql = was == null ? (mysql() ? "INSERT IGNORE" : "INSERT OR IGNORE") + " INTO eco_moves"
+                + " (profile_id, server_id, writer_id, steps, updated_at, player_uuid) VALUES (?,?,?,?,?,?)"
+                : "UPDATE eco_moves SET profile_id = ?, server_id = ?, writer_id = ?, steps = ?, updated_at = ?"
+                + " WHERE player_uuid = ? AND updated_at = ?";
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(sql)) {
+            if (was == null) {
+                bind(st, move.profile(), move.server(), move.writer(), move.stepsText(), move.at(), move.player());
+            } else {
+                bind(st, move.profile(), move.server(), move.writer(), move.stepsText(), move.at(), move.player(),
+                        was.at());
+            }
+            return st.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new StorageException("Could not store the eco data on its way for " + move.player(), e);
+        }
+    }
+
+    @Override
+    public boolean deleteEcoMove(EcoMove was) {
+        try (Connection c = dataSource.getConnection(); PreparedStatement st = c.prepareStatement(
+                "DELETE FROM eco_moves WHERE player_uuid = ? AND updated_at = ?")) {
+            bind(st, was.player(), was.at());
+            return st.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new StorageException("Could not delete the eco data on its way for " + was.player(), e);
+        }
+    }
+
     static void writeActiveProfile(Connection c, Dialect dialect, UUID player, UUID profileId) throws SQLException {
         String sql = dialect == Dialect.MYSQL
                 ? "INSERT INTO player_state (uuid, active_profile) VALUES (?,?) ON DUPLICATE KEY UPDATE active_profile=VALUES(active_profile)"
@@ -1286,6 +1430,16 @@ public final class SqlStorage implements Storage {
 
     @Override
     public BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work) {
+        return bankTransaction(accountId, startingLevel, null, work);
+    }
+
+    @Override
+    public BankOutcome bankTransactionOnce(String accountId, int startingLevel, String reference, BankMutation work) {
+        return bankTransaction(accountId, startingLevel, reference, work);
+    }
+
+    private BankOutcome bankTransaction(String accountId, int startingLevel, @Nullable String reference,
+                                        BankMutation work) {
         // set once an attempt has written everything and only the commit is left: an error from then on may have
         // come after the commit landed, so the outcome is unknown rather than rolled back
         boolean[] committing = {false};
@@ -1308,9 +1462,30 @@ public final class SqlStorage implements Storage {
                         throw new SQLException("bank account " + accountId + " vanished after it was created");
                     }
                 }
+                if (reference != null) {
+                    try (PreparedStatement st = c.prepareStatement(
+                            "SELECT amount FROM bank_references WHERE account_id = ? AND reference = ?")) {
+                        bind(st, accountId, reference);
+                        try (ResultSet rs = st.executeQuery()) {
+                            if (rs.next()) {
+                                return BankOutcome.repeated(locked, rs.getDouble(1));
+                            }
+                        }
+                    }
+                }
                 BankOutcome outcome = work.apply(locked);
                 if (!outcome.written()) {
                     return outcome;
+                }
+                if (reference != null) {
+                    try (PreparedStatement st = c.prepareStatement("INSERT INTO bank_references "
+                            + "(account_id, reference, amount, created_at) VALUES (?,?,?,?)")) {
+                        st.setString(1, accountId);
+                        st.setString(2, reference);
+                        st.setDouble(3, outcome.amount());
+                        st.setLong(4, System.currentTimeMillis());
+                        st.executeUpdate();
+                    }
                 }
                 com.mystipixel.royalskyblock.bank.BankAccount updated = outcome.account();
                 try (PreparedStatement st = c.prepareStatement("UPDATE bank_accounts SET balance = ?, level = ?, "

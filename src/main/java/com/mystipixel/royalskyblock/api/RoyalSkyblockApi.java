@@ -2,11 +2,13 @@ package com.mystipixel.royalskyblock.api;
 
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.listener.ForeignItemListener;
 import com.mystipixel.royalskyblock.listener.ProtectionListener;
 import com.mystipixel.royalskyblock.profile.Profile;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 
@@ -222,6 +224,59 @@ public final class RoyalSkyblockApi {
         Player online = Bukkit.getPlayer(player);
         return online == null ? plugin.islands().getIslandByWorld(at.getWorld()) == null
                 : ProtectionListener.canBuildAt(plugin, online, at);
+    }
+
+    /**
+     * Whether something that works by itself on an island, such as a minion that collects items, may take this
+     * item from the ground. False on an island whose gamemode has {@code pickup-from-others: false} when a player
+     * dropped the item on another profile, as for a hopper there, and for the moment it takes to read whose
+     * island it is: ask again. True everywhere else. For players RoyalSkyblock checks by itself. Main thread.
+     */
+    public static boolean islandMayTake(Item item) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        ForeignItemListener rules = plugin == null || item == null ? null : plugin.foreignItems();
+        return rules == null || rules.islandMayTake(item);
+    }
+
+    /**
+     * Pay money that another plugin holds for a player into their bank on one of their profiles, for example the
+     * balances of a bank plugin that RoyalSkyblock replaces. The player may be offline.
+     *
+     * <p>The reference makes it safe to repeat: on one profile, one reference is credited once. Write down the
+     * profile and the reference and take the money out on your side first, then call. Call again with the same
+     * player, profile and reference until the answer is not -1, also after a crash. The answer is what has been credited in total under that reference:
+     * <ul>
+     *   <li>the amount, or less when the bank's cap was reached. What is left needs a new reference.</li>
+     *   <li>0: nothing. The bank is full, the profile is gone or the player is not on it. The same reference can
+     *       be used again later.</li>
+     *   <li>-1: not known right now (database trouble, bank switched off, RoyalSkyblock not enabled).</li>
+     * </ul>
+     * Appears in the bank's history, but is not reported to EconGuard, since it is not new money. RoyalSkyblock does
+     * not check the profile's gamemode: choose one that may have the money ({@link #profilesOf}).
+     *
+     * <p>Any thread; completes on the main thread, never exceptionally.
+     *
+     * @param reference yours alone, for example {@code yourplugin:payout:42}: 1 to 100 characters
+     * @param source    a short name for the history, for example your plugin's
+     */
+    public static CompletableFuture<Double> payIntoBank(UUID player, UUID profile, double amount, String reference,
+                                                        String source) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        if (plugin == null) {
+            return CompletableFuture.completedFuture(-1.0);
+        }
+        if (player == null || profile == null || reference == null || reference.isBlank() || reference.length() > 100
+                || !(amount > 0) || Double.isInfinite(amount)) {
+            return CompletableFuture.completedFuture(0.0);
+        }
+        String from = source == null ? "" : source.substring(0, Math.min(64, source.length()));
+        if (!Bukkit.isPrimaryThread()) {
+            CompletableFuture<Double> result = new CompletableFuture<>();
+            plugin.profiles().onNextTick(() -> payIntoBank(player, profile, amount, reference, from)
+                    .whenComplete((credited, error) -> result.complete(error != null ? -1.0 : credited)));
+            return result;
+        }
+        return plugin.bank().payIn(player, profile, amount, reference, from);
     }
 
     /** The island whose world this is, or null for any other world and until it is ready. Never blocks. */

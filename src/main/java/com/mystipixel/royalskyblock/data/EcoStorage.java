@@ -12,6 +12,9 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.hooks.EcoPlayerValues;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import com.willfp.eco.core.config.Configs;
 import com.willfp.eco.core.config.interfaces.Config;
@@ -24,12 +27,14 @@ import org.bukkit.NamespacedKey;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -77,6 +82,8 @@ public final class EcoStorage implements Storage {
     private final PersistentDataKey<List<String>> ownedKey;     // on rsb-player:<player>
     private final PersistentDataKey<List<String>> memberOfKey;  // on rsb-player:<player>
     private final PersistentDataKey<List<String>> payoutKey;    // on rsb-player:<player>
+    private final PersistentDataKey<Config> takeOverKey;        // on rsb-player:<player>
+    private final PersistentDataKey<Config> ecoMoveKey;         // on rsb-player:<player>
     private final PersistentDataKey<String> lastResetKey;       // on rsb-player:<player>, epoch millis
     private final PersistentDataKey<String> paidLevelKey;       // on rsb-player:<player>
     private final PersistentDataKey<List<String>> forfeitKey;   // on the server profile, as is the next
@@ -107,6 +114,8 @@ public final class EcoStorage implements Storage {
         this.ownedKey = stringList("owned_profiles");
         this.memberOfKey = stringList("member_profiles");
         this.payoutKey = stringList("coop_payouts");
+        this.takeOverKey = config("eco_take_over");
+        this.ecoMoveKey = config("eco_move");
         this.lastResetKey = string("last_island_reset");
         this.paidLevelKey = string("paid_island_level");
         this.forfeitKey = stringList("coop_forfeits");
@@ -439,6 +448,24 @@ public final class EcoStorage implements Storage {
     }
 
     @Override
+    public @Nullable Profile findProfile(UUID id) {
+        Profile found = getProfile(id);
+        EcoPlayerValues values = found != null ? null
+                : EcoPlayerValues.of(Bukkit.getPluginManager().getPlugin("eco"));
+        if (values == null) {
+            return found;
+        }
+        try {
+            if (present((Config) values.read(id, List.of(profileKey)).get(profileKey))) {
+                throw new StorageException("Profile " + id + " is stored but could not be loaded", null);
+            }
+            return null;
+        } catch (ReflectiveOperationException e) {
+            throw new StorageException("Could not load profile " + id, e);
+        }
+    }
+
+    @Override
     public @Nullable Profile getProfile(UUID id) {
         Config row = read(id, profileKey);
         if (!present(row)) {
@@ -571,6 +598,107 @@ public final class EcoStorage implements Storage {
     public void setActiveProfile(UUID player, UUID profileId) {
         write(derived("rsb-player", player.toString()), activeProfileKey,
                 profileId == null ? "" : profileId.toString());
+    }
+
+    @Override
+    public @Nullable TakeOver findTakeOver(UUID player) {
+        Config row = readStrictly(player, takeOverKey);
+        return present(row) ? TakeOver.read(player, UUID.fromString(row.getString("profile")), row.getString("server"),
+                row.getString("moved"), row.getString("plugins"), row.getBool("done")) : null;
+    }
+
+    @Override
+    public TakeOver addTakeOver(TakeOver takeOver) {
+        TakeOver known = findTakeOver(takeOver.player());
+        if (known != null) {
+            return known;
+        }
+        storeTakeOver(takeOver);
+        return takeOver;
+    }
+
+    @Override
+    public void updateTakeOver(TakeOver takeOver) {
+        storeTakeOver(takeOver);
+    }
+
+    @Override
+    public @Nullable EcoMove findEcoMove(UUID player) {
+        Config row = readStrictly(player, ecoMoveKey);
+        return present(row) ? EcoMove.read(player, UUID.fromString(row.getString("profile")), row.getString("server"),
+                "", row.getString("steps"), Long.parseLong(row.getString("at"))) : null;
+    }
+
+    @Override
+    public boolean saveEcoMove(EcoMove move, @Nullable EcoMove was) {   // one server only: nobody else changes it
+        Config row = Configs.empty();
+        row.set("v", SCHEMA);
+        row.set("profile", move.profile().toString());
+        row.set("server", move.server());
+        row.set("steps", move.stepsText());
+        row.set("at", String.valueOf(move.at()));
+        writeSafely(move.player(), ecoMoveKey, row);
+        if (!move.equals(findEcoMove(move.player()))) {
+            throw new StorageException("The eco data on its way for " + move.player() + " did not read back as it was"
+                    + " written", null);
+        }
+        return true;
+    }
+
+    @Override
+    public boolean deleteEcoMove(EcoMove was) {
+        UUID player = was.player();
+        writeSafely(player, ecoMoveKey, Configs.empty());
+        if (findEcoMove(player) != null) {
+            throw new StorageException("The eco data on its way for " + player + " could not be deleted", null);
+        }
+        return true;
+    }
+
+    // asks the database: a failed read through the profile would look like a player there is nothing for
+    private Config readStrictly(UUID player, PersistentDataKey<Config> key) {
+        try {
+            return (Config) values().read(derived("rsb-player", player.toString()), List.of(key)).get(key);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            throw new StorageException("Could not load " + key.getKey() + " of " + player, e);
+        }
+    }
+
+    // returns once it is in the database, unless eco gave up on it
+    private void writeSafely(UUID player, PersistentDataKey<Config> key, Config row) {
+        UUID id = derived("rsb-player", player.toString());
+        write(id, key, row);
+        try {
+            if (!values().settle(id, Duration.ofSeconds(10))) {
+                throw new StorageException("eco did not write it in time", null);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new StorageException("Could not store " + key.getKey() + " of " + player, e);
+        }
+    }
+
+    private void storeTakeOver(TakeOver takeOver) {
+        Config row = Configs.empty();
+        row.set("v", SCHEMA);
+        row.set("profile", takeOver.profile().toString());
+        row.set("server", takeOver.server());
+        row.set("moved", takeOver.movedText());
+        row.set("plugins", takeOver.pluginsText());
+        row.set("done", takeOver.done());
+        writeSafely(takeOver.player(), takeOverKey, row);
+        if (!takeOver.equals(findTakeOver(takeOver.player()))) {
+            throw new StorageException("What the first profile of " + takeOver.player() + " takes over did not read"
+                    + " back as it was written", null);
+        }
+    }
+
+    // only there on an eco that EcoTakeOver works with too
+    private EcoPlayerValues values() {
+        EcoPlayerValues values = EcoPlayerValues.of(Bukkit.getPluginManager().getPlugin("eco"));
+        if (values == null) {
+            throw new StorageException("This eco can't be asked what is stored", null);
+        }
+        return values;
     }
 
     @Override
@@ -949,17 +1077,73 @@ public final class EcoStorage implements Storage {
     // one server only, so a read-mutate-write under one lock is enough
     @Override
     public synchronized BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work) {
+        return bankTransaction(accountId, startingLevel, null, work);
+    }
+
+    @Override
+    public synchronized BankOutcome bankTransactionOnce(String accountId, int startingLevel, String reference,
+                                                        BankMutation work) {
+        UUID id = bankUuid(accountId);
+        EcoPlayerValues values;
+        try {
+            values = values();
+            values.read(id, List.of(bankKey));   // a failed read would look like an empty account below
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            plugin.getLogger().warning("Bank account " + accountId + " can't be read: " + e.getMessage());
+            return BankOutcome.failure();
+        }
+        BankOutcome outcome = bankTransaction(accountId, startingLevel, reference, work);
+        if (outcome.failed() || outcome.refusal() != null) {
+            return outcome;
+        }
+        try {
+            // whoever asked forgets the money now, so it may not be only in eco's memory
+            if (values.settle(id, Duration.ofSeconds(2))
+                    && values.read(id, List.of(bankKey)).get(bankKey) instanceof Config stored
+                    && paidBefore(orEmpty(stored.getStringsOrNull("references")), reference) != null) {
+                return outcome;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // unknown, as below
+        }
+        return BankOutcome.unknown();
+    }
+
+    // each entry is amount;reference
+    private static @Nullable Double paidBefore(List<String> references, String reference) {
+        for (String known : references) {
+            int end = known.indexOf(';');
+            if (known.substring(end + 1).equals(reference)) {
+                return parseDouble(known.substring(0, end));
+            }
+        }
+        return null;
+    }
+
+    private BankOutcome bankTransaction(String accountId, int startingLevel, @Nullable String reference,
+                                        BankMutation work) {
         BankAccount stored = getBankAccount(accountId);
+        List<String> references = new ArrayList<>(
+                orEmpty(read(bankUuid(accountId), bankKey).getStringsOrNull("references")));
+        Double before = reference == null ? null : paidBefore(references, reference);
+        if (before != null) {
+            return BankOutcome.repeated(stored, before);
+        }
         BankOutcome outcome = work.apply(stored != null ? stored : new BankAccount(accountId, 0.0, startingLevel, 0L));
         if (!outcome.written()) {
             return outcome;
         }
         BankAccount updated = outcome.account();
-        return saveBankAccountWithTxn(updated, outcome.type(), outcome.amount(), updated.balance(), outcome.note())
+        if (reference != null) {
+            references.add(outcome.amount() + ";" + reference);
+        }
+        return saveBankAccountWithTxn(updated, references, outcome.type(), outcome.amount(), updated.balance(),
+                outcome.note())
                 ? outcome : BankOutcome.failure();
     }
 
-    private boolean saveBankAccountWithTxn(BankAccount account, String type, double amount,
+    // references are in the account's own row, so they are never stored without the money or the other way round
+    private boolean saveBankAccountWithTxn(BankAccount account, List<String> references, String type, double amount,
                                           double balanceAfter, String note) {
         UUID id = bankUuid(account.id());
 
@@ -969,6 +1153,9 @@ public final class EcoStorage implements Storage {
         row.set("level", account.level());
         putLong(row, "last-interest", account.lastInterest());
         row.set("interest-floor", account.interestFloor());
+        if (!references.isEmpty()) {
+            row.set("references", references);
+        }
         write(id, bankKey, row);
 
         List<String> ledger = new ArrayList<>();
@@ -984,7 +1171,7 @@ public final class EcoStorage implements Storage {
 
     // For SqliteMigration only: writes the account and its existing ledger (newest first) without
     // appending a transaction, so the migrated history is kept.
-    void importBankAccount(BankAccount account, List<BankTxn> newestFirst) {
+    void importBankAccount(BankAccount account, Map<String, Double> references, List<BankTxn> newestFirst) {
         UUID id = bankUuid(account.id());
 
         Config row = Configs.empty();
@@ -993,6 +1180,9 @@ public final class EcoStorage implements Storage {
         row.set("level", account.level());
         putLong(row, "last-interest", account.lastInterest());
         row.set("interest-floor", account.interestFloor());
+        if (!references.isEmpty()) {
+            row.set("references", references.entrySet().stream().map(e -> e.getValue() + ";" + e.getKey()).toList());
+        }
         write(id, bankKey, row);
 
         List<String> ledger = new ArrayList<>();

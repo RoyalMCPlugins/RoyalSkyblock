@@ -78,4 +78,24 @@ class SaveTrackingLoaderTest {
         org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[]{1}, store.readWorld("island_a"));
         org.junit.jupiter.api.Assertions.assertNotNull(loader.outcomeSince("island_a", mark).error());
     }
+
+    @Test
+    @DisplayName("a refused delete leaves the world in the store")
+    void refusedDeleteDeletesNothing() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("rsb-guard");
+        RsbFileLoader store = new RsbFileLoader(dir.toFile());
+        store.saveWorld("garden_a", new byte[]{1});
+        SaveTrackingLoader loader = new SaveTrackingLoader(store, new SaveTrackingLoader.SaveGuard() {
+            @Override
+            public void check(String worldName) {
+            }
+
+            @Override
+            public void checkDelete(String worldName) throws IOException {
+                throw new IOException("another server has " + worldName);
+            }
+        });
+        assertThrows(IOException.class, () -> loader.deleteWorld("garden_a"));
+        org.junit.jupiter.api.Assertions.assertTrue(store.worldExists("garden_a"));
+    }
 }

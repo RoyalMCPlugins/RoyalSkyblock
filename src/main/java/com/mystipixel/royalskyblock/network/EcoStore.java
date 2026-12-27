@@ -1,6 +1,8 @@
 package com.mystipixel.royalskyblock.network;
 
 import com.mystipixel.royalskyblock.hooks.EcoProfileBridge;
+import com.willfp.eco.core.EcoPlugin;
+import com.willfp.eco.core.data.keys.PersistentDataKey;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.Nullable;
 
@@ -9,11 +11,11 @@ import java.time.Duration;
 import java.util.UUID;
 
 /**
- * What a hand-over needs from eco, which keeps skills, coins and the like: whether everything of a profile has
- * reached the database, and a way to drop what is in memory. eco has no API for either, so this reads its
- * profile handler.
+ * What a hand-over and the first profile need from eco, which keeps skills, coins and the like: whether everything
+ * of a profile has reached the database, and a way to drop what is in memory. eco has no API for either, so this
+ * reads its profile handler.
  */
-final class EcoStore {
+public final class EcoStore {
 
     private final Object handler;
     private final Object writer;
@@ -36,7 +38,7 @@ final class EcoStore {
     }
 
     /** Null when this eco works differently. */
-    static @Nullable EcoStore of(@Nullable Plugin eco) {
+    public static @Nullable EcoStore of(@Nullable Plugin eco) {
         if (eco == null) {
             return null;
         }
@@ -60,13 +62,16 @@ final class EcoStore {
     }
 
     /** Whether eco's data is in a database other servers can use too. */
-    boolean shared() {
+    public boolean shared() {
         return shared != local;
     }
 
     /** Whether nothing of this profile still waits to be written. */
     boolean saved(UUID player, UUID profile) throws ReflectiveOperationException {
-        UUID id = EcoProfileBridge.shadowUuid(player, profile);
+        return saved(EcoProfileBridge.shadowUuid(player, profile));
+    }
+
+    private boolean saved(UUID id) throws ReflectiveOperationException {
         // in the order a value travels, so one that moves on meanwhile is still seen
         return !(boolean) hasPending.invoke(writer, id) && !(boolean) inFlight.invoke(local, id)
                 && !(boolean) inFlight.invoke(shared, id);
@@ -79,8 +84,13 @@ final class EcoStore {
 
     /** Waits until {@link #saved}; false when that takes longer than {@code max}. */
     boolean awaitSaved(UUID player, UUID profile, Duration max) throws ReflectiveOperationException {
+        return awaitSaved(EcoProfileBridge.shadowUuid(player, profile), max);
+    }
+
+    /** As above, for the id eco keeps the data under. */
+    public boolean awaitSaved(UUID id, Duration max) throws ReflectiveOperationException {
         long start = System.nanoTime();
-        while (!saved(player, profile)) {
+        while (!saved(id)) {
             if (System.nanoTime() - start > max.toNanos()) {
                 return false;
             }
@@ -97,6 +107,28 @@ final class EcoStore {
 
     /** Drops the profile from memory, so it is read again: another server may have changed it. */
     void forget(UUID player, UUID profile) throws ReflectiveOperationException {
-        unload.invoke(handler, EcoProfileBridge.shadowUuid(player, profile));
+        forget(EcoProfileBridge.shadowUuid(player, profile));
+    }
+
+    /** As above, for the id eco keeps the data under. */
+    public void forget(UUID id) throws ReflectiveOperationException {
+        unload.invoke(handler, id);
+    }
+
+    /** Whether eco keeps this key on this server only: all of them do, or it is a local key or plugin. */
+    public boolean local(PersistentDataKey<?> key) {
+        if (!shared() || key.isLocal()) {
+            return true;
+        }
+        EcoPlugin owner = EcoPlugin.getPlugin(key.getKey().getNamespace());
+        return owner != null && owner.isUsingLocalStorage();
+    }
+
+    /** While eco brings its old data.yml over in the background: has it do this player now. */
+    public void finishMigration(UUID player) throws ReflectiveOperationException {
+        Object migration = call(handler, "getLiveMigration");
+        if (migration != null) {
+            method(migration, "ensureMigrated", UUID.class).invoke(migration, player);
+        }
     }
 }

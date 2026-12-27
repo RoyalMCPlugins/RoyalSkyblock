@@ -11,6 +11,8 @@ import com.mystipixel.royalskyblock.profile.Gamemode;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -924,5 +926,93 @@ class SqlStorageSharedTest {
         PlayerSessions.Claim again = second.claim(player);
         assertTrue(again.granted() && again.fresh());
         assertFalse(first.save(player, held, UUID.randomUUID(), level(1)));
+    }
+
+    @Test
+    void ofTwoTakeOversOnlyTheFirstCounts() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(null, a.findTakeOver(player));
+        TakeOver first = new TakeOver(player, UUID.randomUUID(), "a",
+                java.util.Map.of("ecobits:coins", new TakeOver.Moved("n10.5", false)), java.util.Set.of("ecobits"),
+                false);
+        TakeOver second = new TakeOver(player, UUID.randomUUID(), "b", java.util.Map.of(), java.util.Set.of(), true);
+        assertEquals(first, a.addTakeOver(first));
+        assertEquals(first, b.addTakeOver(second));
+        TakeOver done = new TakeOver(player, first.profile(), "a", java.util.Map.of("ecobits:coins",
+                new TakeOver.Moved("n10.5", false, true)), java.util.Set.of("ecobits", "ecopets"), true);
+        b.updateTakeOver(done);
+        assertEquals(done, a.findTakeOver(player));
+    }
+
+    @Test
+    void ecoDataOnItsWayIsReplacedAndDeleted() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        UUID player = UUID.randomUUID();
+        assertEquals(null, a.findEcoMove(player));
+        EcoMove wanted = new EcoMove(player, UUID.randomUUID(), "a", "a", java.util.Map.of("ecobits:coins",
+                new EcoMove.Step(EcoMove.State.WANTED, EcoMove.Mode.ADD, "", "0", "", "")), 5);
+        assertTrue(a.saveEcoMove(wanted, null));
+        assertFalse(b.saveEcoMove(wanted, null));
+        assertEquals(wanted, b.findEcoMove(player));
+        EcoMove writing = new EcoMove(player, wanted.profile(), "a", "b", java.util.Map.of("ecobits:coins",
+                new EcoMove.Step(EcoMove.State.WRITING, EcoMove.Mode.ADD, "n10.5", "0", "n1", "n11.5")), 6);
+        assertTrue(b.saveEcoMove(writing, wanted));
+        assertFalse(a.saveEcoMove(wanted, wanted));   // somebody was faster
+        assertFalse(a.deleteEcoMove(wanted));
+        assertEquals(writing, a.findEcoMove(player));
+        assertTrue(a.deleteEcoMove(writing));
+        assertEquals(null, b.findEcoMove(player));
+    }
+
+    @Test
+    void moneyPaidInUnderAReferenceCountsOnce() {
+        SqlStorage a = open("a");
+        SqlStorage b = open("b");
+        String account = "p:" + UUID.randomUUID();
+        BankMutation upTo1000 = locked -> {
+            double credit = Math.min(700, 1000 - locked.balance());
+            return credit <= 0 ? BankOutcome.refuse(locked, null)
+                    : BankOutcome.write(locked.withBalance(locked.balance() + credit), "PAID_IN", credit, "test");
+        };
+        assertEquals(700, a.bankTransactionOnce(account, 1, "other:1", upTo1000).amount());
+        BankOutcome again = b.bankTransactionOnce(account, 1, "other:1", upTo1000);
+        assertEquals(700, again.amount());
+        assertFalse(again.written());
+        assertEquals(700, a.getBankAccount(account).balance());
+        assertEquals(300, b.bankTransactionOnce(account, 1, "other:2", upTo1000).amount());
+        // refused: the reference is still free, and other accounts have their own
+        assertEquals(0, a.bankTransactionOnce(account, 1, "other:3", upTo1000).amount());
+        a.bankTransaction(account, 1, locked -> BankOutcome.write(locked.withBalance(900), "WITHDRAW", 100, "test"));
+        assertEquals(100, a.bankTransactionOnce(account, 1, "other:3", upTo1000).amount());
+        assertEquals(700, a.bankTransactionOnce("p:" + UUID.randomUUID(), 1, "other:1", upTo1000).amount());
+        assertEquals(1000, b.getBankAccount(account).balance());
+    }
+
+    @Test
+    void theSameReferenceOnTwoServersAtOnceCountsOnce() throws Exception {
+        List<SqlStorage> servers = List.of(open("a"), open("b"));
+        String account = "p:" + UUID.randomUUID();
+        List<Thread> threads = new ArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger written = new java.util.concurrent.atomic.AtomicInteger();
+        for (SqlStorage server : servers) {
+            Thread thread = new Thread(() -> {
+                for (int i = 0; i < 50; i++) {
+                    if (server.bankTransactionOnce(account, 1, "other:" + i, locked -> BankOutcome.write(
+                            locked.withBalance(locked.balance() + 1), "PAID_IN", 1, "test")).written()) {
+                        written.incrementAndGet();
+                    }
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        assertEquals(50, written.get());
+        assertEquals(50, servers.get(0).getBankAccount(account).balance());
     }
 }

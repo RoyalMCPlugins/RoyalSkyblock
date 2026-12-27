@@ -78,7 +78,8 @@ object EcoProfileResolver {
         if (profiles.handedOver(player.uniqueId)) return nowhere(player.uniqueId)
         // offline players are not added to the online cache: see ProfileManager.peekActiveProfileId
         val active = (if (player.isOnline) profiles.getActiveProfileId(player.uniqueId)
-            else profiles.peekActiveProfileId(player.uniqueId)) ?: return player.uniqueId
+            else profiles.peekActiveProfileId(player.uniqueId))
+            ?: profiles.preparedProfileId(player.uniqueId) ?: return player.uniqueId
         return EcoProfileBridge.shadowUuid(player.uniqueId, active)
     }
 }

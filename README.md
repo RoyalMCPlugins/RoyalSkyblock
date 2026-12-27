@@ -73,7 +73,12 @@ levels, bank, and menus).
   server and has no atomic updates, so servers sharing one eco database overwrite each other's island and
   profile lists; the plugin warns at startup if it sees eco storage on a shared eco handler).
 - **Island worlds** (`world.slime-data-source`): `file` (default), `mysql` or `mongo`. RoyalSkyblock ships
-  its own `SlimeLoader`s, so no ASP companion plugin is required.
+  its own `SlimeLoader`s, so no ASP companion plugin is required. Changing the setting doesn't move the
+  worlds. Restart with the new one, then run `/is admin worlds copy file-to-mysql` (or `mysql-to-file`)
+  before anyone joins: it copies island and Garden worlds, checks each copy and leaves the originals.
+  Worlds the other store has already are left alone; `overwrite` at the end replaces them (what the
+  database had goes to the island trash). Do that only with every other server on that database stopped.
+  While worlds are missing from the database the log says so at startup.
 
 ### Several servers, one database
 
@@ -105,8 +110,9 @@ How it behaves:
   unpaid about 5 minutes later.
 - **Schema.** The first server to start on a new plugin version migrates the database; the others wait
   for it. A server running an older plugin version than the database refuses to start.
-- Coop invites are kept in the database, so they survive a restart. The island trash stays on the disk
-  of the server that deleted the island.
+- Coop invites are kept in the database, so they survive a restart.
+- With `world.slime-data-source: mysql` deleted islands go to a trash in the database, so any server can
+  list and restore them. Archives already in a server's `trash/` folder stay there and are still listed.
 - Keep the servers' clocks in sync: offline catch-up and upgrade timers use the server clock.
 
 ### Changing server through a proxy
@@ -120,7 +126,7 @@ server that has an island open when they go home, visit it or switch to its prof
 - eco 2026.48 or newer, with `profiles.eco-resolver` on and eco's `data-handler` on one database all
   servers share. eco moves its data to a new handler by itself and then stops the server once.
 - On Velocity, `bungee-plugin-message-channel` left on.
-- No RoyalGarden: its gardens can't be shared between servers yet.
+- If RoyalGarden is installed: `storage.type: mysql` in its own `config.yml`, on every server.
 
 If something is missing, the log says what, and it stays off on that server.
 
@@ -185,9 +191,12 @@ Aliases for `/island`: `/is`, `/sb`, `/skyblock`.
 | `/is admin border <blue\|red\|green\|off>` | Set the island border colour, live |
 | `/is admin info <player>` | Profile, members, island, upgrades and bank balances of a player's active profile |
 | `/is admin tp <player>` | Go to a player's island |
+| `/is admin worlds copy <file-to-mysql\|mysql-to-file>` | Copy the worlds after changing `world.slime-data-source` |
 | `/is admin delete <player> [confirm]` | Move a player's island into the trash |
 | `/is admin transfer <player> <member>` | Make a member the owner of a player's coop, for an absent owner |
 | `/is admin bank <player> [coop] [set <amount>]` | View a bank account and its last movements, or set its balance |
+| `/is admin items <player> [give]` | See or hand over what a player carried while the server ran without RoyalSkyblock |
+| `/is admin ecodata <player> [move <key\|all> [add\|replace]\|cancel [all]]` | See or move eco data from before a player's profiles |
 | `/is admin testworld` | Diagnostic: ASP world round-trip |
 | `/is admin schematic save <name>` | Save your WorldEdit selection as a starter schematic |
 | `/is admin upgrade <key> <tier>` | Set an island upgrade tier instantly |
@@ -232,6 +241,8 @@ How each movement counts in EconGuard's detection:
 - A coop bank withdrawal is split by who paid the money in. Your own deposits coming back are not
   incoming. Money another member deposited is incoming, with that member as counterparty. Money with no
   known depositor (paid in before the last restart, or coop interest) is incoming with no counterparty.
+- What a former coop member left behind and another member claims (`coop.leaving.settlement: forfeit`) is incoming
+  as `coop-claimed`, with the former member as counterparty.
 - Interest on a personal account is incoming with no counterparty. Coop interest is not reported when
   it is claimed, because no member has it yet; it counts when someone withdraws it.
 
@@ -243,7 +254,64 @@ Coins paid by rewards are incoming with no counterparty: `level-reward` for isla
 `perk-reward` for the unlock commands of a tier or perk. The amount is what the player's Vault balance gained while
 the reward ran, so a command that pays later is not seen.
 
+With an EconGuard newer than 2026.52.1 each row also says which profile the money was on: the account's profile for the
+bank, the player's active one for the rest. An older EconGuard gets the same rows without it.
+
 A failed report never fails the bank action or the purchase.
+
+## Adding RoyalSkyblock to a server that already has players
+
+A player's first profile takes over what they carry. It also takes over what they have in the eco plugins (EcoBits
+coins, skills, pets, jobs and so on): that moves to the profile once, while they log in for the first time.
+`profiles.take-over-eco-data` controls it. It needs eco 2026.48 or newer with `profiles.eco-resolver` on.
+
+If eco keeps its data in a shared database, nothing moves unless you set the option to `true`. Do that **before players
+join**, because it only happens for a player's very first profile. And only when no server without RoyalSkyblock uses
+that database, since players would be at zero there afterwards.
+
+If an eco plugin was missing on that first login, its data follows at the first login with the plugin back, unless the
+player already has something there on that profile. For everything else, such as players who already had profiles before
+this was added, `/is admin ecodata <player>` lists what is still under the player's own id next to what the profile has.
+`move <key|all>` at the end moves it to their oldest profile that isn't Ironman, when they next log in to the
+server where you typed it. Don't use it for what is only a copy: with `profiles.eco-resolver` off, a player's own data
+mirrors the profile they last played on.
+
+With several servers that each had their own player files, a player's first profile takes over what they carry on the
+server they join first. What they still have on another one is put aside at their first join there, for staff to see and
+hand over with `/is admin items <player>`. Add RoyalSkyblock to all of them at the same time: a server that players
+visit without it, after they got a profile, can't tell. Back up the player files first.
+
+Because everything is kept per profile, **starting the server without RoyalSkyblock shows zero coins and levels** in
+the eco plugins. Nothing is lost: with RoyalSkyblock back, the profiles are as they were. What players earn in between
+stays stored under the player and does not reach a profile.
+
+## RoyalBank
+
+RoyalSkyblock has its own bank, with an account for every profile and one for every coop. Don't run RoyalBank beside it:
+it keeps one account per player for all profiles. The console warns when both are installed.
+
+## Removing RoyalSkyblock
+
+Nothing is deleted when you remove the jar, but most of what players have is kept per profile, and **can't be reached
+without RoyalSkyblock**:
+
+- islands and everything on them,
+- the inventory, ender chest and XP of every profile except the last one the player was on,
+- the money in the island bank,
+- coins, skills, pets and everything else in the eco plugins, on every profile. They show zero
+  (with `profiles.eco-resolver` off, the values of the profile they last played on).
+
+There is no command that pays this out. A player keeps only the items they carry on the profile they last played on.
+
+Put the jar back and everything is there again. A player's inventory is then replaced by the one from their profile.
+What they carried is put aside first, less what the profile holds anyway, and the console names the player.
+`/is admin items <player>` shows it, and `give` at the end hands it over into the profile they are on.
+
+Look before you give: an item that only changed in between, such as a worn sword, is in both. With several servers, a
+server's own copy of an inventory can be older than the profile, so items can show up that the player has used up since.
+
+It works for players who were online at least once since this was added, and needs the server's player statistics
+(`stats.disable-saving: false` in spigot.yml).
 
 ## Graceful degradation
 
@@ -255,6 +323,9 @@ RoyalSkyblock adapts to whatever the server has:
 - **No WorldEdit/FAWE** → starter islands use the built-in generator.
 
 ## API for other plugins
+
+Does your plugin save anything for players? [PER-PROFILE.md](PER-PROFILE.md) shows step by step, with examples, how to
+keep it per profile.
 
 `com.mystipixel.royalskyblock.api.RoyalSkyblockApi` holds static methods that use JDK types only, so a
 plugin can call them by reflection without depending on RoyalSkyblock at build time.
@@ -304,6 +375,16 @@ the coop island (`island.protection.members-need-active-profile`). Use it instea
 
 `canBuild(UUID player, Location at)` is the protection's own answer for one place, border and trusted
 players included; call it on the main thread.
+
+`islandMayTake(Item item)` tells something that collects items by itself on an island, such as a minion, whether it
+may take one from the ground. It is false where a hopper may not take it either: on an island whose gamemode has
+`pickup-from-others: false`, for an item dropped on another profile. Call it on the main thread.
+
+`payIntoBank(UUID player, UUID profile, double amount, String reference, String source)` pays money your plugin holds
+for a player into their bank on one of their profiles, online or not. It returns a `CompletableFuture<Double>` with
+what has been credited under that reference: less than the amount when the bank is full, 0 when nothing was credited,
+-1 when it can't be said right now. A reference is credited once per profile, so write down both before you call, and
+call again with the same profile and reference after -1 or a crash.
 
 `islandIn(String worldName)` and `islandOf(UUID player)` return an `IslandInfo` (id,
 profile, world, radius, level, upgrade tiers) or null, and `membersOf(UUID profileId)` the roster with

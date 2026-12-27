@@ -10,6 +10,8 @@ import com.mystipixel.royalskyblock.profile.CoopInvite;
 import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 import org.jetbrains.annotations.Nullable;
 
@@ -129,6 +131,35 @@ public interface Storage {
     @Nullable UUID getActiveProfile(UUID player);
 
     void setActiveProfile(UUID player, UUID profileId);
+
+    /**
+     * What the player's first profile took over from their old eco data, or null if nothing was moved. Throws
+     * {@link StorageException} when the store can't answer.
+     */
+    @Nullable TakeOver findTakeOver(UUID player);
+
+    /**
+     * Stores it unless the player already has one, and returns the one that counts. Not before it is safely
+     * stored: throws {@link StorageException} otherwise.
+     */
+    TakeOver addTakeOver(TakeOver takeOver);
+
+    /** Replaces the player's. Throws {@link StorageException} when it can't be stored. */
+    void updateTakeOver(TakeOver takeOver);
+
+    /** The eco data on its way for the player, or null. Throws {@link StorageException} when the store can't answer. */
+    @Nullable EcoMove findEcoMove(UUID player);
+
+    /**
+     * Stores it in place of {@code was}. Not before it is safely stored: throws {@link StorageException} otherwise.
+     *
+     * @param was what {@link #findEcoMove} gave, null for nothing
+     * @return false, and nothing stored, when there is something else by now
+     */
+    boolean saveEcoMove(EcoMove move, @Nullable EcoMove was);
+
+    /** As {@link #saveEcoMove}, with nothing in its place. */
+    boolean deleteEcoMove(EcoMove was);
 
     /** The highest island level this player was ever paid for on any profile ({@code rewards-per: player}). */
     int getPaidLevel(UUID player);
@@ -275,6 +306,12 @@ public interface Storage {
      * released. Servers sharing the database therefore never act on a stale balance.
      */
     BankOutcome bankTransaction(String accountId, int startingLevel, BankMutation work);
+
+    /**
+     * As {@link #bankTransaction}, but a written outcome counts once per account and reference: asked again, work
+     * does not run and the outcome is a {@link BankOutcome#repeated} one with the amount of the first time.
+     */
+    BankOutcome bankTransactionOnce(String accountId, int startingLevel, String reference, BankMutation work);
 
     /**
      * The most recent {@code limit} transactions for an account, newest first. Never the whole history,

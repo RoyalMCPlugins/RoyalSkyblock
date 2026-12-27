@@ -41,16 +41,24 @@ final class CoopItemPayout {
      */
     static <T> Result deliver(List<T> items, Pockets<T> pockets, java.util.function.BooleanSupplier saveCurrent,
                               Predicate<List<T>> storeLeftover, Runnable deleteRow) {
+        return deliver(items, pockets, saveCurrent, storeLeftover, () -> {
+            deleteRow.run();
+            return true;
+        });
+    }
+
+    /** As above, but when {@code emptyRow} says that the row still holds the items, they are taken back too. */
+    static <T> Result deliver(List<T> items, Pockets<T> pockets, java.util.function.BooleanSupplier saveCurrent,
+                              Predicate<List<T>> storeLeftover, java.util.function.BooleanSupplier emptyRow) {
         Object before = pockets.snapshot();
         List<T> left = pockets.add(items);
         // save the current profile before touching the coop row, so a crash can at worst duplicate the items,
         // never lose them
         boolean saved = saveCurrent.getAsBoolean();
-        if (saved && left.isEmpty()) {
-            deleteRow.run();
+        if (saved && left.isEmpty() && emptyRow.getAsBoolean()) {
             return Result.ALL_GIVEN;
         }
-        if (saved && storeLeftover.test(left)) {
+        if (saved && !left.isEmpty() && storeLeftover.test(left)) {
             return Result.PARTIAL;
         }
         // the original full row is kept and stays owed: take back what was handed over, and save that

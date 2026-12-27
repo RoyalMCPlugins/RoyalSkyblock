@@ -4,9 +4,11 @@ import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.BankMutation;
 import com.mystipixel.royalskyblock.data.StorageException;
 import com.mystipixel.royalskyblock.data.BankOutcome;
+import com.mystipixel.royalskyblock.hooks.EcoProfileBridge;
 import com.mystipixel.royalskyblock.hooks.RoyalMayorsHook;
 import com.mystipixel.royalskyblock.hooks.VaultHook;
 import com.mystipixel.royalskyblock.message.Reason;
+import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
@@ -101,6 +103,11 @@ public final class BankService {
 
     public static String coopId(UUID coopProfile) {
         return "c:" + coopProfile;
+    }
+
+    /** The profile an account belongs to. */
+    static UUID profileOf(String accountId) {
+        return UUID.fromString(accountId.split(":")[1]);
     }
 
     /**
@@ -363,6 +370,11 @@ public final class BankService {
      * economy, or the ledger write failed), in which case nothing moved.
      */
     public double payOutAll(Player purse, String id, String note) {
+        return payOutAll(purse, id, note, purse.getUniqueId(), purse.getName());
+    }
+
+    /** As above, for an account that belonged to {@code owner}. */
+    public double payOutAll(Player purse, String id, String note, UUID owner, @Nullable String ownerName) {
         invalidate(id);   // an old or failed read must not settle the payout as "nothing to pay"
         if (!readable(id)) {
             return -1;
@@ -403,25 +415,39 @@ public final class BankService {
             }
             return -1;
         }
-        audit.paidOut(purse.getUniqueId(), purse.getName(), amount);
+        reportPayout(purse, amount, owner, ownerName, profileOf(id));
         return amount;
     }
 
     /**
-     * Move the purse a player had on a profile they are no longer on to {@code to}. Only an economy with a
+     * Move the purse {@code owner} had on {@code from}, a profile they are no longer on, to {@code to}. Only an economy with a
      * purse per profile has one; with any other the player still has all their money. Returns the amount
      * moved, or -1 if it couldn't be moved (it is still where it was).
      */
-    public double payOutPurse(Player to, UUID shadow) {
+    public double payOutPurse(Player to, UUID from, UUID owner, @Nullable String ownerName) {
         if (pursesUnreachable()) {
             return -1;
         }
         if (vault == null || !vault.isReady() || !vault.perProfile()) {
             return 0;
         }
+        UUID shadow = EcoProfileBridge.shadowUuid(owner, from);
         double[] moved = {-1};
         plugin.eco().transiently(shadow, () -> moved[0] = movePurse(to, Bukkit.getOfflinePlayer(shadow)));
+        if (moved[0] > 0) {
+            reportPayout(to, moved[0], owner, ownerName, from);
+        }
         return moved[0];
+    }
+
+    // their own money back is not income; someone else's is
+    private void reportPayout(Player to, double amount, UUID owner, @Nullable String ownerName, UUID from) {
+        UUID now = plugin.profiles().loadedActiveProfileId(to.getUniqueId());
+        if (owner.equals(to.getUniqueId())) {
+            audit.paidOut(to.getUniqueId(), to.getName(), amount, now);
+        } else {
+            audit.claimed(to.getUniqueId(), to.getName(), amount, owner, ownerName, now, from);
+        }
     }
 
     /** Whether the purses of former coop profiles can't be read now; settle nothing that includes one until then. */
@@ -441,7 +467,6 @@ public final class BankService {
             }
             return -1;
         }
-        audit.paidOut(to.getUniqueId(), to.getName(), amount);
         return amount;
     }
 
@@ -515,6 +540,52 @@ public final class BankService {
             audit.setByStaff(id, holder, holderName, round(wanted - before[0]), wanted);
             return new StaffChange(true, false, before[0], wanted);
         });
+    }
+
+    /**
+     * Pays money another plugin holds into {@code player}'s own account on a profile, at most once per reference.
+     * Completes on the main thread with what has been credited under the reference, now or earlier; 0 when nothing
+     * fits or the player isn't on the profile; -1 when it can't be said right now.
+     */
+    public CompletableFuture<Double> payIn(UUID player, UUID profileId, double amount, String reference,
+                                           String source) {
+        CompletableFuture<Double> result = new CompletableFuture<>();
+        DbExecutor db = plugin.db();
+        if (db == null || !available()) {
+            result.complete(-1.0);
+            return result;
+        }
+        String id = personalId(profileId, player);
+        double wanted = roundDown(amount);
+        String note = note("paid-in", "source", source);
+        long now = Instant.now().getEpochSecond();
+        int startingLevel = levels.getStartingLevel();
+        inFlight.incrementAndGet();
+        db.submit("pay into bank " + id, () -> {
+            if (plugin.profiles().isDeleting(profileId)) {
+                return BankOutcome.failure();   // gone in a moment, or still there if that fails
+            }
+            Profile profile = plugin.storage().findProfile(profileId);
+            boolean member = profile != null && profile.isMember(player);
+            return plugin.storage().bankTransactionOnce(id, startingLevel, reference, locked -> {
+                double room = levels.effectiveLevel(locked.level()).maxBalance() - locked.balance();
+                double credit = member ? roundDown(Math.min(wanted, room)) : 0;
+                if (credit <= 0) {
+                    return BankOutcome.refuse(locked, result("account.deposit.bank-full"));
+                }
+                double after = round(locked.balance() + credit);
+                BankAccount updated = locked.withBalance(after);
+                if (locked.lastInterest() <= 0) {
+                    updated = updated.withLastInterest(now).withInterestFloor(after);   // as a first deposit does
+                }
+                return BankOutcome.write(updated, "PAID_IN", credit, note);
+            });
+        }).whenComplete((outcome, error) -> finishOnMain(() -> {
+            inFlight.decrementAndGet();
+            BankOutcome settled = settle(id, error != null ? BankOutcome.failure() : outcome);
+            result.complete(settled.failed() ? -1.0 : settled.amount());
+        }));
+        return result;
     }
 
     public CompletableFuture<Reason> withdraw(Player purse, String id, double amount) {
@@ -824,11 +895,20 @@ public final class BankService {
         return plugin.messages().raw("bank.notes." + key, placeholders);
     }
 
+    // for money that is given: never more than there was
+    private double roundDown(double value) {
+        double rounded = round(value);
+        return rounded <= value ? rounded : round(rounded - Math.pow(10, -decimals()));
+    }
+
     private double round(double value) {
         if (!Double.isFinite(value)) {
             return 0.0;
         }
-        int decimals = Math.max(0, Math.min(6, levels.config().getInt("settings.decimal-places", 2)));
-        return BigDecimal.valueOf(value).setScale(decimals, RoundingMode.HALF_UP).doubleValue();
+        return BigDecimal.valueOf(value).setScale(decimals(), RoundingMode.HALF_UP).doubleValue();
+    }
+
+    private int decimals() {
+        return Math.max(0, Math.min(6, levels.config().getInt("settings.decimal-places", 2)));
     }
 }

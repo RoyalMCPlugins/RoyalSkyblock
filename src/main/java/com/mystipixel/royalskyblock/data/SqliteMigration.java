@@ -10,6 +10,8 @@ import com.mystipixel.royalskyblock.profile.Profile;
 import com.mystipixel.royalskyblock.profile.ProfileData;
 import com.mystipixel.royalskyblock.profile.ProfileMember;
 import com.mystipixel.royalskyblock.profile.ProfileNotes;
+import com.mystipixel.royalskyblock.takeover.EcoMove;
+import com.mystipixel.royalskyblock.takeover.TakeOver;
 import com.mystipixel.royalskyblock.upgrade.PendingUpgrade;
 
 import java.io.File;
@@ -22,7 +24,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -94,11 +98,15 @@ public final class SqliteMigration {
             profiles = profileCounts[0];
             members = profileCounts[1];
             active = copyActiveProfiles(c);
+            copyTakeOvers(c);
+            copyEcoMoves(c);
             data = copyProfileData(c);
             pending = copyPending(c);
             int[] bankCounts = copyBank(c);
             accounts = bankCounts[0];
             txns = bankCounts[1];
+        } catch (StorageException e) {
+            problems.add(e.getMessage());
         } catch (SQLException e) {
             problems.add("could not read " + source.getName() + ": " + e.getMessage());
         }
@@ -284,6 +292,33 @@ public final class SqliteMigration {
         return count;
     }
 
+    private void copyTakeOvers(Connection c) throws SQLException {
+        if (columnsOf(c, "eco_take_overs").isEmpty()) {
+            return;
+        }
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT * FROM eco_take_overs")) {
+            while (rs.next()) {
+                TakeOver takeOver = TakeOver.read(UUID.fromString(rs.getString("player_uuid")),
+                        UUID.fromString(rs.getString("profile_id")), "", rs.getString("moved"),   // no servers there
+                        rs.getString("plugins"), rs.getInt("done") != 0);
+                target.addTakeOver(takeOver);
+            }
+        }
+    }
+
+    private void copyEcoMoves(Connection c) throws SQLException {
+        if (columnsOf(c, "eco_moves").isEmpty()) {
+            return;
+        }
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT * FROM eco_moves")) {
+            while (rs.next()) {
+                target.saveEcoMove(EcoMove.read(UUID.fromString(rs.getString("player_uuid")),
+                        UUID.fromString(rs.getString("profile_id")), "", "", rs.getString("steps"),   // no servers there
+                        rs.getLong("updated_at")), null);
+            }
+        }
+    }
+
     private int copyProfileData(Connection c) throws SQLException {
         var columns = columnsOf(c, "profile_data");
         if (columns.isEmpty()) {
@@ -380,12 +415,29 @@ public final class SqliteMigration {
 
         for (BankAccount account : loaded) {
             List<BankTxn> ledger = hasLedger ? readLedger(c, account.id()) : List.of();
-            target.importBankAccount(account, ledger);
+            target.importBankAccount(account, readReferences(c, account.id()), ledger);
             txns += ledger.size();
             verifyBank(account, ledger);
             accounts++;
         }
         return new int[]{accounts, txns};
+    }
+
+    private Map<String, Double> readReferences(Connection c, String accountId) throws SQLException {
+        Map<String, Double> out = new LinkedHashMap<>();
+        if (columnsOf(c, "bank_references").isEmpty()) {
+            return out;
+        }
+        try (PreparedStatement st = c.prepareStatement(
+                "SELECT reference, amount FROM bank_references WHERE account_id = ?")) {
+            st.setString(1, accountId);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    out.put(rs.getString("reference"), rs.getDouble("amount"));
+                }
+            }
+        }
+        return out;
     }
 
     // newest first, the order the ledger is stored and read in

@@ -190,6 +190,12 @@ public final class ForeignItemListener implements Listener {
         }
     }
 
+    /** Whether something on the island in the item's world, such as a minion, may take it: as for a hopper there. */
+    public boolean islandMayTake(Item item) {
+        String mark = active() ? markOn(item) : null;
+        return mark == null || !refuses(item.getWorld(), mark);
+    }
+
     private boolean active() {
         return plugin.gamemodes().anyRefusesForeignItems();
     }

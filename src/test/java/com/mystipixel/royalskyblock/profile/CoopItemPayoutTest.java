@@ -78,6 +78,15 @@ class CoopItemPayoutTest {
     }
 
     @Test
+    void theItemsAreTakenBackWhenTheRowStillHoldsThem() {
+        FakePlayer player = new FakePlayer(5);
+        assertEquals(CoopItemPayout.Result.ROLLED_BACK, CoopItemPayout.deliver(List.of("a"), player,
+                () -> player.saves.add(List.copyOf(player.held)), left -> true, () -> false));
+        assertEquals(List.of("own"), player.held);
+        assertEquals(List.of("own"), player.saves.getLast());
+    }
+
+    @Test
     void theRestIsStoredWhenItDoesNotFit() {
         FakePlayer player = new FakePlayer(1);
         assertEquals(CoopItemPayout.Result.PARTIAL, player.deliver(List.of("a", "b"), true));

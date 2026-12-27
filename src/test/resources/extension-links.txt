@@ -41,6 +41,7 @@ api/ProfileSwitchEvent getTo ()Ljava/util/UUID;
 api/ProfileSwitchEvent isJoin ()Z
 api/RoyalSkyblockApi activeProfileId (Ljava/util/UUID;)Ljava/util/UUID;
 api/RoyalSkyblockApi featureBlocked (Ljava/util/UUID;Ljava/lang/String;)Z
+api/RoyalSkyblockApi islandMayTake (Lorg/bukkit/entity/Item;)Z
 api/RoyalSkyblockApi profileGamemode (Ljava/util/UUID;)Ljava/lang/String;
 currency/Cost <init> (Ljava/lang/String;D)V
 currency/Cost amount ()D
@@ -108,3 +109,5 @@ world/IslandWorldService listWorldNames ()Ljava/util/List;
 world/IslandWorldService loadIsland (Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
 world/IslandWorldService saveIsland (Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
 world/IslandWorldService unloadIsland (Ljava/lang/String;Z)Ljava/util/concurrent/CompletableFuture;
+world/IslandWorldService guardSaves (Ljava/lang/String;Lcom/mystipixel/royalskyblock/world/IslandWorldService$SaveCheck;)V
+world/IslandWorldService$SaveCheck mayWrite (Ljava/lang/String;)Z
