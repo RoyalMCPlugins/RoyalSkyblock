@@ -66,6 +66,7 @@ public final class UpgradeManager {
     // track id to the file it was loaded from, so a file that fails to parse keeps its own tracks
     private final Map<String, String> sourceOf = new HashMap<>();
     // islandId:key to pending: the countdowns menus draw, not the source of truth (that is the database)
+    private String minionTrack = "minions";
     private final Map<String, PendingUpgrade> pending = new ConcurrentHashMap<>();
     private final Map<UUID, Long> pendingFetchedAt = new ConcurrentHashMap<>();
     // islandId:key of kept timers whose track isn't loaded, already logged
@@ -249,8 +250,15 @@ public final class UpgradeManager {
      * this server grants them. Asked live, because extensions and plugins can come after the tracks are read.
      */
     public boolean grantsNothing(UpgradeDef def) {
-        return grantsNothing(def, plugin.hasExtension("EcoMinions") && plugin.extensionEnabled("EcoMinions")
-                && PluginEffects.installed("EcoMinions") || PluginEffects.installed("RoyalMinions"));
+        return grantsNothing(def, def.key().equals(minionTrack) && plugin.hasExtension("EcoMinions")
+                && plugin.extensionEnabled("EcoMinions") && Bukkit.getPluginManager().isPluginEnabled("EcoMinions")
+                || Bukkit.getPluginManager().isPluginEnabled("RoyalMinions"));
+    }
+
+    /** The track the EcoMinions extension adds to its island limit, from its config.yml; "" for none. */
+    static String minionTrack(ConfigurationSection extension) {
+        return extension.getBoolean("island-limit.enabled", true)
+                ? extension.getString("island-limit.upgrade", "minions").trim().toLowerCase(Locale.ROOT) : "";
     }
 
     static boolean grantsNothing(UpgradeDef def, boolean minionSlots) {
@@ -500,6 +508,12 @@ public final class UpgradeManager {
      * is for sale, and its timers are kept, see {@link #claimDue}).
      */
     public void reload() {
+        File extension = new File(plugin.getDataFolder(), "extensions/EcoMinions/config.yml");
+        try {
+            minionTrack = minionTrack(YamlFiles.load(extension, "extensions/EcoMinions/config.yml"));
+        } catch (YamlFiles.BadYamlException e) {
+            // the extension names the mistake itself, and keeps what it had
+        }
         Map<String, UpgradeDef> previous = new LinkedHashMap<>(upgrades);
         Map<String, String> previousSource = new HashMap<>(sourceOf);
         upgrades.clear();
@@ -601,6 +615,7 @@ public final class UpgradeManager {
                                 + " the value above is fixed. Islands that already have it keep it.");
                     }
                     ownEffects |= !t.getList("effects", List.of()).isEmpty()
+                            && PluginEffects.uselessWithout(t, PluginEffects::installed) == null
                             || !t.getStringList("unlock-commands").isEmpty();
                     String needed = effect == UpgradeEffect.NONE
                             ? PluginEffects.uselessWithout(t, PluginEffects::installed) : null;

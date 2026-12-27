@@ -1,10 +1,12 @@
 package com.mystipixel.royalskyblock.upgrade;
 
 import com.mystipixel.royalskyblock.currency.Cost;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +23,19 @@ class UnusedTrackTest {
     void minionSlotsNeedSomethingThatGrantsThem() {
         assertTrue(UpgradeManager.grantsNothing(track(UpgradeEffect.MINIONS, false), false));
         assertFalse(UpgradeManager.grantsNothing(track(UpgradeEffect.MINIONS, false), true));
+    }
+
+    @Test
+    void theExtensionSaysWhichTrackItReads() {
+        YamlConfiguration config = new YamlConfiguration();
+        assertEquals("minions", UpgradeManager.minionTrack(config));
+        config.set("island-limit.upgrade", " Slots ");
+        assertEquals("slots", UpgradeManager.minionTrack(config));
+        config.set("island-limit.upgrade", "");
+        assertEquals("", UpgradeManager.minionTrack(config));
+        config.set("island-limit.upgrade", "minions");
+        config.set("island-limit.enabled", false);
+        assertEquals("", UpgradeManager.minionTrack(config));
     }
 
     @Test

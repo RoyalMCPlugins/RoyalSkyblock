@@ -89,7 +89,9 @@ public final class GuiManager implements Listener {
     private static final Map<String, String> PERMISSIONS = Map.of(
             UPGRADES, "royalskyblock.upgrade",
             BANK_HUB, "royalskyblock.bank", BANK_PERSONAL, "royalskyblock.bank",
-            COOP_BANK, "royalskyblock.bank", COOP_BANK_TXNS, "royalskyblock.bank");
+            COOP_BANK, "royalskyblock.bank", COOP_BANK_TXNS, "royalskyblock.bank",
+            SETTINGS, "royalskyblock.settings", VISIT, "royalskyblock.visit",
+            COOP_INVITE, "royalskyblock.invite");
 
     // The menu id is the file's basename, so the gui/<category>/ folders don't affect the constants
     // above or any open_menu reference.
@@ -190,16 +192,28 @@ public final class GuiManager implements Listener {
         openNow(player, menuId, context);
     }
 
+    // The menus have buttons to each other, so the command's permission alone would not keep anyone out. Asked
+    // again at every click: the permission can go while the menu is open.
+    private boolean refused(Player player, String menuId) {
+        String permission = PERMISSIONS.get(menuId);
+        if (permission == null || player.hasPermission(permission)) {
+            return false;
+        }
+        plugin.messages().send(player, "general.no-permission");
+        OpenEcoMenu shown = openEcoMenus.get(player.getUniqueId());
+        if (shown != null && shown.menuId().equals(menuId)) {
+            runNextTick(player::closeInventory);
+        }
+        return true;
+    }
+
     private void openNow(Player player, String menuId, String context) {
         MenuTemplate template = byId.get(menuId);
         if (template == null) {
             plugin.getLogger().warning("Tried to open unknown menu '" + menuId + "'.");
             return;
         }
-        // the menus have buttons to each other, so the command's permission alone would not keep anyone out
-        String permission = PERMISSIONS.get(menuId);
-        if (permission != null && !player.hasPermission(permission)) {
-            plugin.messages().send(player, "general.no-permission");
+        if (refused(player, menuId)) {
             return;
         }
         if ((menuId.equals(BANK_HUB) || menuId.equals(BANK_PERSONAL) || menuId.equals(COOP_BANK))
@@ -232,6 +246,9 @@ public final class GuiManager implements Listener {
     // placeholders, and /is reload takes effect immediately.
     private void openEcoMenu(Player player, String menuId, MenuTemplate template, String title) {
         Menu menu = ecoMenus.build(template, title, this::placeholders, (viewer, slot, rightClick) -> {
+            if (refused(viewer, menuId)) {
+                return;
+            }
             List<MenuEffect> effects = rightClick && !slot.rightClick().isEmpty()
                     ? slot.rightClick() : slot.leftClick();
             playSlotSound(viewer, slot);
@@ -249,6 +266,9 @@ public final class GuiManager implements Listener {
         Menu menu = ecoMenus.buildDynamic(template, title,
                 viewer -> renderDynamic(menuId, viewer, template, context),
                 (viewer, slot, rightClick) -> {
+                    if (refused(viewer, menuId)) {
+                        return;
+                    }
                     List<MenuEffect> effects = rightClick && !slot.rightClick().isEmpty()
                             ? slot.rightClick() : slot.leftClick();
                     playSlotSound(viewer, slot);
@@ -260,6 +280,9 @@ public final class GuiManager implements Listener {
                 // Always sound, and defer the action off the click event: opening the next menu inside
                 // InventoryClickEvent isn't supported cleanly and doubles the click sound.
                 (viewer, action, rightClick, configured) -> {
+                    if (refused(viewer, menuId)) {
+                        return;
+                    }
                     playDynamicSound(viewer, template, configured);
                     runNextTick(() -> action.accept(viewer, rightClick));
                 });
@@ -506,7 +529,8 @@ public final class GuiManager implements Listener {
         List<Integer> auto = template.contentSlots();
         int autoIndex = 0;
         for (com.mystipixel.royalskyblock.upgrade.UpgradeDef def : plugin.upgrades().all()) {
-            if (plugin.upgrades().grantsNothing(def)) {
+            // a tier that is already paid for goes on showing its countdown
+            if (plugin.upgrades().grantsNothing(def) && plugin.upgrades().pendingFor(island, def) == null) {
                 continue;
             }
             Integer slot = named.get(def.key().toLowerCase(Locale.ROOT));
@@ -595,7 +619,8 @@ public final class GuiManager implements Listener {
             ph.put("time_left", formatDuration(pending.secondsLeft(System.currentTimeMillis())));
             var t = def.tier(pending.targetTier());
             lore = "entry.lore-upgrading";
-            if (t != null && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()
+            if (t != null && !plugin.upgrades().grantsNothing(def)
+                    && def.canBuy(pending.targetTier()) && !t.skipCost().isFree()
                     && !pending.isDone(System.currentTimeMillis())) {
                 ph.put("skip_cost", plugin.currency().format(t.skipCost()));
                 lore = "entry.lore-upgrading-skippable";

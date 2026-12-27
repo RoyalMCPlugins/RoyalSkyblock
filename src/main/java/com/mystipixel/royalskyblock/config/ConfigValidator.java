@@ -11,7 +11,6 @@ import com.mystipixel.royalskyblock.upgrade.UpgradeTier;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -70,13 +69,6 @@ public final class ConfigValidator {
             warnings.add("storage.type '" + storage + "' is invalid; use 'sqlite', 'mysql' (or 'mariadb'), or 'eco'."
                     + " Using sqlite until it is fixed.");
         }
-        String sqliteFile = cfg.getString("storage.sqlite-file", "islands.db");
-        if (storage.equals("mariadb") && new File(plugin.getDataFolder(), sqliteFile).exists()) {
-            // up to 2026.52.5 mariadb was called invalid and the file was used
-            warnings.add("storage.type is mariadb, so islands are kept in that database. " + sqliteFile
-                    + " in the plugin folder is not read any more. If your islands are missing, they are in that file:"
-                    + " set storage.type to sqlite to go on using it.");
-        }
         String worldSrc = cfg.getString("world.slime-data-source", "file").trim().toLowerCase(Locale.ROOT);
         if (!Set.of("file", "mysql", "mariadb").contains(worldSrc)) {
             warnings.add("world.slime-data-source '" + worldSrc + "' is invalid; use 'file' or 'mysql' (or 'mariadb').");
@@ -89,7 +81,9 @@ public final class ConfigValidator {
 
         // nothing ever read this one; it shipped until 2026.52.5
         int maxMembers = cfg.getInt("coop.max-members", 4);
-        if (cfg.isInt("island.starting-member-limit") && cfg.getInt("island.starting-member-limit") != maxMembers) {
+        int startingLimit = cfg.getInt("island.starting-member-limit", 4);
+        // the shipped 4 is in every older config, so that one says nothing about what the owner wants
+        if (startingLimit != 4 && startingLimit != maxMembers) {
             warnings.add("island.starting-member-limit does nothing. An island starts with room for coop.max-members"
                     + " (" + maxMembers + ") players, plus its coop-slots upgrade: set that one, and delete"
                     + " island.starting-member-limit.");
@@ -160,7 +154,8 @@ public final class ConfigValidator {
             if (plugin.upgrades().grantsNothing(def)) {
                 // no warning: the track ships with the plugin, and most servers have no minions
                 plugin.getLogger().info("The upgrade '" + def.key() + "' is not offered to players: nothing on this"
-                        + " server grants minion slots. It needs EcoMinions and the EcoMinions extension. If your own"
+                        + " server grants minion slots. It needs EcoMinions, and the EcoMinions extension with"
+                        + " its island-limit on. If your own"
                         + " plugin reads the tier, set the track's effect to none.");
             }
         }
