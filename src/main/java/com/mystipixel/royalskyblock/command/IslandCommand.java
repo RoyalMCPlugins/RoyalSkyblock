@@ -1315,14 +1315,14 @@ public final class IslandCommand {
                 return;
             }
             java.util.List<String> orphans = new java.util.ArrayList<>();
-            boolean anyKnown = false;
+            int known = 0;
             try {
                 for (String name : names) {
                     if (!name.startsWith(prefix)) {
                         continue;   // another feature's world (gardens share the store)
                     }
                     if (plugin.worlds().isLoaded(name)) {
-                        anyKnown = true;
+                        known++;
                         continue;   // in use, or mid-creation
                     }
                     UUID islandId;
@@ -1337,7 +1337,7 @@ public final class IslandCommand {
                     if (plugin.storage().getIsland(islandId) == null) {
                         orphans.add(name);
                     } else {
-                        anyKnown = true;
+                        known++;
                     }
                 }
             } catch (StorageException e) {
@@ -1363,9 +1363,11 @@ public final class IslandCommand {
                 });
                 return;
             }
-            if (!anyKnown && !(args.length >= 4 && args[3].equalsIgnoreCase("confirm"))) {
-                // more likely the wrong database than a server where every island was deleted
-                onMain(() -> say(sender, "admin.orphans.all", "count", String.valueOf(orphans.size())));
+            if (orphans.size() > known && !(args.length >= 4 && args[3].equalsIgnoreCase("confirm"))) {
+                // more likely the wrong database than a server where most islands were deleted
+                int inUse = known;
+                onMain(() -> say(sender, "admin.orphans.many", "count", String.valueOf(orphans.size()),
+                        "known", String.valueOf(inUse)));
                 return;
             }
             int moved = 0;

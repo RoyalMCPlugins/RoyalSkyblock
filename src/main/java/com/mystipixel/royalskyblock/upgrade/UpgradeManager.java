@@ -65,8 +65,8 @@ public final class UpgradeManager {
     private final Map<String, UpgradeDef> upgrades = new LinkedHashMap<>();
     // track id to the file it was loaded from, so a file that fails to parse keeps its own tracks
     private final Map<String, String> sourceOf = new HashMap<>();
-    // islandId:key to pending: the countdowns menus draw, not the source of truth (that is the database)
     private String minionTrack = "minions";
+    // islandId:key to pending: the countdowns menus draw, not the source of truth (that is the database)
     private final Map<String, PendingUpgrade> pending = new ConcurrentHashMap<>();
     private final Map<UUID, Long> pendingFetchedAt = new ConcurrentHashMap<>();
     // islandId:key of kept timers whose track isn't loaded, already logged
