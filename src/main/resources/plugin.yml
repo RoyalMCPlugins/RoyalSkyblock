@@ -43,17 +43,19 @@ permissions:
   royalskyblock.create:
     default: true
   royalskyblock.home:
+    description: Go to your own island (/is home, /is go).
     default: true
   royalskyblock.visit:
     default: true
   royalskyblock.invite:
     default: true
   royalskyblock.upgrade:
+    description: See and buy island upgrades (/is upgrades and its menu).
     default: true
   royalskyblock.settings:
     default: true
   royalskyblock.bank:
-    description: Access the bank (/bank).
+    description: Access the bank (/bank, /is bank and their menus).
     default: true
   royalskyblock.admin:
     description: Administrative island management.

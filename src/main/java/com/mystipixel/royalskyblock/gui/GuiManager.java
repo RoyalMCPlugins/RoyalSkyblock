@@ -85,6 +85,12 @@ public final class GuiManager implements Listener {
     public static final String TOP = "top";
     public static final String PERKS = "perks";
 
+    // the menus with a permission of their own; the rest need no more than /is
+    private static final Map<String, String> PERMISSIONS = Map.of(
+            UPGRADES, "royalskyblock.upgrade",
+            BANK_HUB, "royalskyblock.bank", BANK_PERSONAL, "royalskyblock.bank",
+            COOP_BANK, "royalskyblock.bank", COOP_BANK_TXNS, "royalskyblock.bank");
+
     // The menu id is the file's basename, so the gui/<category>/ folders don't affect the constants
     // above or any open_menu reference.
     private static final String[] MENU_PATHS = {
@@ -188,6 +194,12 @@ public final class GuiManager implements Listener {
         MenuTemplate template = byId.get(menuId);
         if (template == null) {
             plugin.getLogger().warning("Tried to open unknown menu '" + menuId + "'.");
+            return;
+        }
+        // the menus have buttons to each other, so the command's permission alone would not keep anyone out
+        String permission = PERMISSIONS.get(menuId);
+        if (permission != null && !player.hasPermission(permission)) {
+            plugin.messages().send(player, "general.no-permission");
             return;
         }
         if ((menuId.equals(BANK_HUB) || menuId.equals(BANK_PERSONAL) || menuId.equals(COOP_BANK))
@@ -494,6 +506,9 @@ public final class GuiManager implements Listener {
         List<Integer> auto = template.contentSlots();
         int autoIndex = 0;
         for (com.mystipixel.royalskyblock.upgrade.UpgradeDef def : plugin.upgrades().all()) {
+            if (plugin.upgrades().grantsNothing(def)) {
+                continue;
+            }
             Integer slot = named.get(def.key().toLowerCase(Locale.ROOT));
             if (slot == null) {
                 if (autoIndex >= auto.size()) {
@@ -548,6 +563,7 @@ public final class GuiManager implements Listener {
             case NOT_IN_PROGRESS -> plugin.messages().send(viewer, "upgrade.not-in-progress");
             case NOT_SKIPPABLE -> plugin.messages().send(viewer, "upgrade.not-skippable", "upgrade", def.displayName());
             case CANT_AFFORD -> plugin.messages().send(viewer, "upgrade.cant-afford");
+            case GRANTS_NOTHING -> plugin.messages().send(viewer, "upgrade.not-offered", "upgrade", def.displayName());
             case TIER_CHANGED -> plugin.messages().send(viewer, "upgrade.tier-changed", "upgrade", def.displayName());
             case FAILED -> plugin.messages().send(viewer, "upgrade.failed");
         }

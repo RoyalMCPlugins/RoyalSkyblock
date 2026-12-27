@@ -156,6 +156,10 @@ public final class IslandCommand {
         }
         UUID targetId = known.getUniqueId();
         if (targetId.equals(player.getUniqueId())) {
+            if (!player.hasPermission("royalskyblock.home")) {
+                plugin.messages().send(player, "general.no-permission");
+                return;
+            }
             handleHome(player);
             return;
         }

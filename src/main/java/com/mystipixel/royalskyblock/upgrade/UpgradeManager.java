@@ -48,7 +48,8 @@ public final class UpgradeManager {
 
     /** Outcome of a start/skip purchase attempt. */
     public enum PurchaseResult {
-        STARTED, COMPLETED, MAXED, IN_PROGRESS, NOT_IN_PROGRESS, NOT_SKIPPABLE, CANT_AFFORD, TIER_CHANGED, FAILED
+        STARTED, COMPLETED, MAXED, IN_PROGRESS, NOT_IN_PROGRESS, NOT_SKIPPABLE, CANT_AFFORD, TIER_CHANGED, FAILED,
+        GRANTS_NOTHING
     }
 
     // An instant tier is reserved like a timed one while the purchase is charged. Its row must not look
@@ -243,7 +244,23 @@ public final class UpgradeManager {
                 paying.computeIfPresent(uuid, (key, count) -> count > 1 ? count - 1 : null));
     }
 
+    /**
+     * Whether a tier of this track would take the player's money for nothing: minion slots, where nothing on
+     * this server grants them. Asked live, because extensions and plugins can come after the tracks are read.
+     */
+    public boolean grantsNothing(UpgradeDef def) {
+        return grantsNothing(def, plugin.hasExtension("EcoMinions") && plugin.extensionEnabled("EcoMinions")
+                && PluginEffects.installed("EcoMinions") || PluginEffects.installed("RoyalMinions"));
+    }
+
+    static boolean grantsNothing(UpgradeDef def, boolean minionSlots) {
+        return def.effect() == UpgradeEffect.MINIONS && !minionSlots && !def.ownEffects();
+    }
+
     private CompletableFuture<PurchaseResult> begin(Player player, Island island, UpgradeDef def) {
+        if (grantsNothing(def)) {
+            return done(PurchaseResult.GRANTS_NOTHING);
+        }
         int current = island.upgradeTier(def.key());
         UpgradeTier next = current >= def.maxTier() ? null : def.nextTier(current);
         if (next == null) {
@@ -330,6 +347,9 @@ public final class UpgradeManager {
                 return done(PurchaseResult.NOT_SKIPPABLE);
             }
             // nothing left to skip: it only waits for its island to load somewhere
+            if (!elapsed && grantsNothing(def)) {
+                return done(PurchaseResult.GRANTS_NOTHING);
+            }
             Cost skipCost = elapsed ? new Cost(target.skipCost().currency(), 0) : target.skipCost();
             String item = tierName(def, pu.targetTier());
             if (!player.isOnline() || !plugin.currency().canAfford(player, skipCost)
@@ -555,6 +575,7 @@ public final class UpgradeManager {
             }
             UpgradeEffect effect = UpgradeEffect.fromString(sec.getString("effect"), UpgradeEffect.RADIUS);
             List<UpgradeTier> tiers = new ArrayList<>();
+            boolean ownEffects = false;
             int purchasable = -1;   // set at the first tier whose cost or time didn't parse
             ConfigurationSection tiersSec = sec.getConfigurationSection("tiers");
             if (tiersSec != null) {
@@ -579,6 +600,8 @@ public final class UpgradeManager {
                         plugin.getLogger().warning(where + "can't be bought, along with any tier after it, until"
                                 + " the value above is fixed. Islands that already have it keep it.");
                     }
+                    ownEffects |= !t.getList("effects", List.of()).isEmpty()
+                            || !t.getStringList("unlock-commands").isEmpty();
                     String needed = effect == UpgradeEffect.NONE
                             ? PluginEffects.uselessWithout(t, PluginEffects::installed) : null;
                     if (needed != null && purchasable < 0) {
@@ -596,7 +619,7 @@ public final class UpgradeManager {
             upgrades.put(key.toLowerCase(Locale.ROOT),
                     new UpgradeDef(key.toLowerCase(Locale.ROOT), sec.getString("display-name", key),
                             sec.getString("icon", "grass_block"), sec.getString("description", ""), effect, tiers,
-                            purchasable < 0 ? tiers.size() : purchasable));
+                            purchasable < 0 ? tiers.size() : purchasable, ownEffects));
         }
     }
 

@@ -20,7 +20,7 @@
 # Where island metadata lives (owner, members, level, upgrades). Island blocks live in
 # the slime data source below.
 storage:
-  # sqlite (default), mysql, or eco. A mysql database may be shared by several servers: each
+  # sqlite (default), mysql (mariadb is the same), or eco. A mysql database may be shared by several servers: each
   # island is then hosted on one server at a time, and a player's data moves with them when they
   # change server. A shared setup also needs world.slime-data-source: mysql (below).
   #
@@ -62,9 +62,9 @@ network:
 
 # World backend (Advanced Slime Paper)
 world:
-  # The ASP data-source islands are stored in. Must be a loader ASP has registered:
+  # The ASP data-source islands are stored in. One of:
   #   file  : flat .slime files under the ASP world folder (single server only)
-  #   mysql : slime blobs in MySQL
+  #   mysql : slime blobs in MySQL or MariaDB
   # Servers sharing a mysql storage database need mysql here as well, so an island's blocks
   # follow it to whichever server hosts it. Only one server hosts an island at a time.
   # Changing this doesn't move the worlds: restart with the new setting, then run
@@ -137,9 +137,6 @@ island:
     enabled: true
     # Only while a member of the island is on this server and playing it. false = at any time.
     needs-member-online: true
-
-  # Max members on a fresh island (owner counts as one). Raised by island upgrades.
-  starting-member-limit: 4
 
   # Cooldown (seconds) between an island reset and the next allowed reset, per player. Deleting an
   # island (/is delete) and deleting a profile that has one both count, so the starter chest can't
@@ -261,7 +258,7 @@ profiles:
 
 # Coop (shared-island profiles)
 coop:
-  # Max members on a Coop profile, including the owner.
+  # Max members on a Coop profile, including the owner. Raised by the coop-slots island upgrade.
   max-members: 4
   # How long a coop invite stays valid before it expires.
   invite-timeout-seconds: 60

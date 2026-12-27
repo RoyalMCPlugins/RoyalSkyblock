@@ -129,6 +129,7 @@ messages:
     not-in-progress: "&7There's no upgrade in progress to skip."
     not-skippable: "&7The wait for &r%upgrade% &7can't be skipped."
     cant-afford: "&cYou can't afford that."
+    not-offered: "&r%upgrade% &7isn't available on this server."
     tier-changed: "&r%upgrade% &7was just upgraded from another server. Take another look."
     failed: "&cCouldn't save that upgrade. Anything you paid was refunded."
 

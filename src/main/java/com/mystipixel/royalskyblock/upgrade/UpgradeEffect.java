@@ -9,8 +9,8 @@ import java.util.Locale;
  *   <li>{@link #GUEST_SLOTS}: extra concurrent visitors (added to the base guest limit).</li>
  *   <li>{@link #COOP_SLOTS}: extra coop members (added to the base member cap).</li>
  *   <li>{@link #GENERATOR}: the ore-generator tier the island produces (absolute tier number).</li>
- *   <li>{@link #MINIONS}: extra minion slots. RoyalSkyblock only stores the tier; an addon
- *       (RoyalMinions) reads {@code island.upgradeTier("minions")} and grants the slots.</li>
+ *   <li>{@link #MINIONS}: extra minion slots. RoyalSkyblock only stores the tier; the EcoMinions extension
+ *       grants the slots, and without it the track isn't offered ({@link UpgradeManager#grantsNothing}).</li>
  *   <li>{@link #NONE}: nothing by itself; the tier's libreforge {@code effects:} chain is the upgrade.</li>
  * </ul>
  */
