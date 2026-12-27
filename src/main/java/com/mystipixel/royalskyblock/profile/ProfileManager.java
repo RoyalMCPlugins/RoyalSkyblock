@@ -1288,6 +1288,7 @@ public final class ProfileManager {
      */
     public void finishAnswers() {
         state.rows().abandonQueued();
+        answers.runWaiting();   // a switch tells how its save went from a tick that doesn't come any more
         saveAnswers.finish(java.time.Duration.ofSeconds(2));
         answers.close();
     }
