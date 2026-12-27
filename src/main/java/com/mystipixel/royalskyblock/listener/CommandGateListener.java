@@ -77,11 +77,17 @@ public final class CommandGateListener implements Listener {
     }
 
     /**
-     * Whether {@code player}'s active gamemode blocks {@code commandLine}; if so, tells them why. Anything
+     * Whether {@code player}'s active gamemode blocks {@code commandLine}, or it is a payment that the receiver's
+     * gamemode blocks ({@link PayRule}); if so, tells them why. Anything
      * running a command on a player's behalf must call this, since {@link Player#performCommand} never
      * fires {@link PlayerCommandPreprocessEvent}.
      */
     public static boolean refuse(RoyalSkyblockPlugin plugin, Player player, String commandLine) {
+        return refuseOwn(plugin, player, commandLine)
+                || new PayRule(plugin, plugin.getServer()).refuse(player, commandLine);
+    }
+
+    private static boolean refuseOwn(RoyalSkyblockPlugin plugin, Player player, String commandLine) {
         if (player.hasPermission("royalskyblock.gamemode.bypass")) {
             return false;
         }

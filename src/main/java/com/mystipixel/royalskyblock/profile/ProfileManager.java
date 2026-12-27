@@ -542,6 +542,25 @@ public final class ProfileManager {
     }
 
     /**
+     * The gamemode of the profile a player who may be offline is on, or null if they have none. Throws a
+     * StorageException when that can't be read.
+     */
+    public @Nullable Gamemode storedGamemode(UUID player) {
+        UUID active = peekActiveProfileId(player);
+        if (active == null) {
+            active = storedActive(player);   // none, or it could not be read, which this throws
+        }
+        if (active == null) {
+            return null;
+        }
+        Profile profile = cachedProfile(active);
+        if (profile == null) {
+            profile = storage.findProfile(active);
+        }
+        return profile == null ? null : profile.gamemode();
+    }
+
+    /**
      * For a player without a profile whose old eco data was moved: the id their first profile will get, so that what
      * they are paid until then reaches it. Null for everyone else. Ask after {@link #peekActiveProfileId}.
      */
