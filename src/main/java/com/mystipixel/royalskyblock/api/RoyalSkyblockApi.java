@@ -113,6 +113,23 @@ public final class RoyalSkyblockApi {
     }
 
     /**
+     * A note of any of the player's profiles, read from the database: for the active one that is the last saved
+     * note, not one set since. Blank if there is none, null if nothing is saved for the player on that profile.
+     *
+     * <p>Completes on the storage thread, so go back to the main thread yourself. Completes exceptionally when it
+     * can't be read, also when a newer save of that profile has not reached the database: ask again later. Only
+     * ask for a player who is online on this server.
+     */
+    public static CompletableFuture<String> profileNoteOf(UUID player, UUID profile, String key) {
+        RoyalSkyblockPlugin plugin = RoyalSkyblockPlugin.enabledOrNull();
+        if (plugin == null || player == null || profile == null || key == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException(plugin == null
+                    ? "RoyalSkyblock is not enabled" : "A player, a profile and a key are needed"));
+        }
+        return plugin.profiles().storedNote(player, profile, key);
+    }
+
+    /**
      * Have RoyalSkyblock enforce a gamemode's {@code blocked-features} on another plugin's event. Fire the
      * event wherever the feature starts (command, menu button, API method, accepting a request), register
      * its class here once when your plugin enables, and do nothing when it comes back cancelled:

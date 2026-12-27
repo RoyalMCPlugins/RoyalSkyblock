@@ -49,6 +49,18 @@ class RoyalSkyblockApiTest {
         assertEquals(boolean.class,
                 api.getMethod("setProfileNote", UUID.class, String.class, String.class).getReturnType());
         assertEquals(String.class, api.getMethod("profileNote", UUID.class, String.class).getReturnType());
+        assertEquals(java.util.concurrent.CompletableFuture.class,
+                api.getMethod("profileNoteOf", UUID.class, UUID.class, String.class).getReturnType());
+    }
+
+    @Test
+    void aPayoutTellsNoNoteFromAnUnknownOne() {
+        UUID from = UUID.randomUUID();
+        UUID to = UUID.randomUUID();
+        CoopPayoutEvent known = new CoopPayoutEvent(null, from, to, java.util.Map.of("garden:seq", "7"));
+        assertEquals("7", known.getNote("garden:seq"));
+        assertEquals("", known.getNote("garden:other"));
+        org.junit.jupiter.api.Assertions.assertNull(new CoopPayoutEvent(null, from, to).getNote("garden:seq"));
     }
 
     @Test

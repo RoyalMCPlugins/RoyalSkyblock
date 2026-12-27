@@ -20,6 +20,7 @@ api/CoopForfeitClaimEvent getFormerMember ()Ljava/util/UUID;
 api/CoopForfeitClaimEvent getProfileId ()Ljava/util/UUID;
 api/CoopForfeitExpireEvent getFormerMember ()Ljava/util/UUID;
 api/CoopForfeitExpireEvent getProfileId ()Ljava/util/UUID;
+api/CoopPayoutEvent getNote (Ljava/lang/String;)Ljava/lang/String;
 api/CoopPayoutEvent getFromProfile ()Ljava/util/UUID;
 api/CoopPayoutEvent getPlayer ()Lorg/bukkit/entity/Player;
 api/CoopPayoutEvent getToProfile ()Ljava/util/UUID;
@@ -43,6 +44,7 @@ api/RoyalSkyblockApi activeProfileId (Ljava/util/UUID;)Ljava/util/UUID;
 api/RoyalSkyblockApi featureBlocked (Ljava/util/UUID;Ljava/lang/String;)Z
 api/RoyalSkyblockApi islandMayTake (Lorg/bukkit/entity/Item;)Z
 api/RoyalSkyblockApi profileGamemode (Ljava/util/UUID;)Ljava/lang/String;
+api/RoyalSkyblockApi profileNoteOf (Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
 currency/Cost <init> (Ljava/lang/String;D)V
 currency/Cost amount ()D
 currency/Cost currency ()Ljava/lang/String;

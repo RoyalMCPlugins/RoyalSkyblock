@@ -118,7 +118,7 @@ public final class ProfileManager {
             } else {
                 answers.next(finish);
             }
-        });
+        }, storage::profileDataLanded);
     }
 
     public @Nullable Profile getProfile(UUID id) {
@@ -1133,7 +1133,7 @@ public final class ProfileManager {
         } else {
             saved = state.saveQueued(player, active);
         }
-        saveAnswers.answerWith(player.getUniqueId(), saved);
+        saveAnswers.answerWith(player.getUniqueId(), active, saved);
         // behind whatever is still queued: a switch just before may not have written the profile it left yet
         state.rows().forgetQueued(player.getUniqueId(), network != null);
         state.notes().forget(player.getUniqueId());
@@ -1173,6 +1173,27 @@ public final class ProfileManager {
     public @Nullable String note(UUID player, String key) {
         UUID active = loadedActiveProfileId(player);
         return active == null ? null : state.notes().get(player, active, key);
+    }
+
+    /** See {@link com.mystipixel.royalskyblock.api.RoyalSkyblockApi#profileNoteOf}. */
+    public CompletableFuture<String> storedNote(UUID player, UUID profile, String key) {
+        DbExecutor db = plugin.db();
+        if (db == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("The database is not open"));
+        }
+        CompletableFuture<String> note = new CompletableFuture<>();
+        db.submit("note of profile " + profile, () -> {
+            try {
+                note.complete(state.storedNote(player, profile, key));
+            } catch (com.mystipixel.royalskyblock.data.StorageException e) {
+                note.completeExceptionally(e);   // the caller's to handle: not an error of this plugin
+            }
+        }).whenComplete((done, error) -> {
+            if (error != null) {
+                note.completeExceptionally(error);   // it never ran: the plugin stops
+            }
+        });
+        return note;
     }
 
     /** See {@link com.mystipixel.royalskyblock.api.RoyalSkyblockApi#setProfileNote}. */
@@ -1215,7 +1236,7 @@ public final class ProfileManager {
                 if (written != null) {
                     saveAnswers.add(uuid, written);
                 }
-                saveAnswers.answerWith(uuid, autosaveTracked(player));
+                saveAnswers.answerWith(uuid, loadedActiveProfileId(uuid), autosaveTracked(player));
             }
             case DEFERRED -> {
                 if (written != null) {
@@ -1238,7 +1259,7 @@ public final class ProfileManager {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (saveRequests.due(uuid, System.currentTimeMillis())) {
                 Player online = Bukkit.getPlayer(uuid);
-                saveAnswers.answerWith(uuid, online != null
+                saveAnswers.answerWith(uuid, loadedActiveProfileId(uuid), online != null
                         ? autosaveTracked(online) : CompletableFuture.completedFuture(false));
             }
         }, ticks);
@@ -1267,6 +1288,7 @@ public final class ProfileManager {
      */
     public void finishAnswers() {
         state.rows().abandonQueued();
+        saveAnswers.finish(java.time.Duration.ofSeconds(2));
         answers.close();
     }
 
@@ -1511,7 +1533,7 @@ public final class ProfileManager {
             CompletableFuture<Boolean> saved = state.saveQueued(player, current);
             // told next tick: a caller may hand something back at once, and the inventory is about to be replaced
             CompletableFuture<Boolean> told = new CompletableFuture<>();
-            saveAnswers.answerWith(uuid, told);
+            saveAnswers.answerWith(uuid, current, told);
             answers.next(() -> saved.thenAccept(told::complete));
         }
         savingActive.put(uuid, targetId);
@@ -2855,11 +2877,13 @@ public final class ProfileManager {
                 continue;                               // never pay a profile into itself
             }
             String name = coop != null ? coop.name() : plugin.messages().raw("coop.former-coop");
-            if (handOver(player, from, uuid, current, name, HandOverText.PAYOUT)) {
+            java.util.concurrent.atomic.AtomicReference<Map<String, String>> notes =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            if (handOver(player, from, uuid, current, name, HandOverText.PAYOUT, notes::set)) {
                 if (current != null) {
                     // Other plugins move what they keep for this player on the coop to where the payout went.
                     // Before the record goes, so a crash in between fires it again rather than never.
-                    Bukkit.getPluginManager().callEvent(new CoopPayoutEvent(player, from, current));
+                    Bukkit.getPluginManager().callEvent(new CoopPayoutEvent(player, from, current, notes.get()));
                 }
                 storage.removeCoopPayout(uuid, from);
             }
@@ -2880,6 +2904,13 @@ public final class ProfileManager {
      *         where it was for the next try
      */
     boolean handOver(Player player, UUID from, UUID former, @Nullable UUID current, String name, HandOverText text) {
+        return handOver(player, from, former, current, name, text, notes -> {
+        });
+    }
+
+    /** @param notes told what other plugins kept with the row, null when that isn't known, before anything is given */
+    boolean handOver(Player player, UUID from, UUID former, @Nullable UUID current, String name, HandOverText text,
+                     java.util.function.Consumer<@Nullable Map<String, String>> notes) {
         boolean settled = true;
         ProfileData row;
         try {
@@ -2889,6 +2920,8 @@ public final class ProfileManager {
                     + e.getMessage() + "; it stays there and can be tried again.");
             return false;
         }
+        Map<String, String> kept = row == null ? null : row.notes();
+        notes.accept(kept);
 
         double savings = plugin.bank().payOutAll(player, BankService.personalId(from, former),
                 plugin.messages().raw("bank.notes.coop-payout", "profile", name,
@@ -2923,7 +2956,7 @@ public final class ProfileManager {
                 () -> current == null || state.save(player, current),
                 left -> {
                     rest.addAll(left);
-                    ProfileData leftover = state.leftoverRow(left);
+                    ProfileData leftover = state.leftoverRow(left, kept);
                     return leftover != null && state.rows().saveNow(from, former, leftover);
                 },
                 () -> state.rows().deleteNow(from, former));

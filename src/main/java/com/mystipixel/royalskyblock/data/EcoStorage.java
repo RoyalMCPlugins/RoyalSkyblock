@@ -40,6 +40,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Consumer;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Logger;
 
 /**
  * {@link Storage} on eco's data layer ({@code storage.type: ECO}): islands, profiles, rosters and
@@ -61,12 +64,18 @@ public final class EcoStorage implements Storage {
 
     // bumped only if a stored layout changes incompatibly; also marks a row as present at all
     private static final int SCHEMA = 1;
+    // how long the storage thread waits for a save to get through eco; as long as for a bank movement
+    private static final Duration SAVE_WAIT = Duration.ofSeconds(2);
+    // the same for someone who waits to hear of their save, which holds up nothing else
+    private static final Duration LAND_WAIT = Duration.ofSeconds(10);
 
     // ledger entries kept per account; older ones are dropped
     private static final int MAX_TXNS = 100;
     private static final int MAX_COOP_EVENTS = 100;
 
     private final RoyalSkyblockPlugin plugin;
+    // the stamp of the profile data given to eco last, until it is known to be in the database
+    private final Map<UUID, Long> given = new ConcurrentHashMap<>();
 
     // Rows. CONFIG for anything with more than one field, so a row is one read and one write.
     private final PersistentDataKey<Config> islandKey;
@@ -738,13 +747,93 @@ public final class EcoStorage implements Storage {
         } else {
             row.set("notes", encode(notes.getBytes(StandardCharsets.UTF_8)));
         }
-        write(profileDataUuid(profileId, playerUuid), profileDataKey, row);
+        UUID id = profileDataUuid(profileId, playerUuid);
+        putLong(row, "saved", given.compute(id, (key, before) -> nextStamp(before)));
+        write(id, profileDataKey, row);
         return true;
+    }
+
+    // Later for every save, also after a restart.
+    private static long nextStamp(@Nullable Long before) {
+        return Math.max(System.currentTimeMillis(), before == null ? 0 : before + 1);
+    }
+
+    /** Asks eco until the row given last is in the database. An eco that can't be asked is taken at its word. */
+    @Override
+    public CompletableFuture<Boolean> profileDataLanded(UUID profileId, UUID playerUuid) {
+        UUID id = profileDataUuid(profileId, playerUuid);
+        Long stamp = given.get(id);
+        EcoPlayerValues values = stamp == null ? null
+                : EcoPlayerValues.of(Bukkit.getPluginManager().getPlugin("eco"));
+        if (values == null) {
+            return CompletableFuture.completedFuture(true);
+        }
+        CompletableFuture<Boolean> landed = new CompletableFuture<>();
+        // its own thread: the storage thread has other players to save while eco takes its time
+        Thread.ofVirtual().name("RoyalSkyblock-eco-save").start(() -> {
+            try {
+                boolean stored = landed(values, id, profileDataKey, stamp, LAND_WAIT, plugin.getLogger());
+                if (stored) {
+                    given.remove(id, stamp);
+                }
+                landed.complete(stored);
+            } finally {
+                landed.complete(false);
+            }
+        });
+        return landed;
+    }
+
+    static boolean landed(EcoPlayerValues values, UUID id, PersistentDataKey<Config> key, long stamp, Duration max,
+                          Logger logger) {
+        String problem = "it is still on its way";
+        try {
+            if (values.settle(id, max)) {
+                if (stampOf(storedRow(values, id, key)) >= stamp) {
+                    return true;
+                }
+                problem = "the database has an older one";
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            problem = String.valueOf(e.getMessage());
+        }
+        logger.warning("Could not confirm that eco stored the profile data " + id + ": " + problem);
+        return false;
+    }
+
+    private static @Nullable Config storedRow(EcoPlayerValues values, UUID id, PersistentDataKey<Config> key)
+            throws ReflectiveOperationException {
+        return (Config) values.read(id, List.of(key)).get(key);
+    }
+
+    private static long stampOf(@Nullable Config row) {
+        return row == null ? 0 : getLong(row, "saved");
+    }
+
+    @Override
+    public @Nullable Map<String, String> getStoredNotes(UUID profileId, UUID playerUuid) {
+        UUID id = profileDataUuid(profileId, playerUuid);
+        try {
+            EcoPlayerValues values = values();
+            if (!values.settle(id, SAVE_WAIT)) {
+                throw new StorageException("eco has not written the profile data " + id + " yet", null);
+            }
+            Config row = storedRow(values, id, profileDataKey);
+            Long stamp = given.get(id);
+            if (stamp != null && stampOf(row) < stamp) {
+                throw new StorageException("eco could not write the profile data " + id, null);
+            }
+            return present(row) ? ProfileNotes.decode(noteText(row)) : null;
+        } catch (ReflectiveOperationException e) {
+            throw new StorageException("Could not load the profile data " + id, e);
+        }
     }
 
     @Override
     public void deleteProfileData(UUID profileId, UUID playerUuid) {
-        write(profileDataUuid(profileId, playerUuid), profileDataKey, Configs.empty());
+        UUID id = profileDataUuid(profileId, playerUuid);
+        given.remove(id);
+        write(id, profileDataKey, Configs.empty());
     }
 
     @Override
