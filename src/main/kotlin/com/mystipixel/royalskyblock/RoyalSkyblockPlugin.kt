@@ -200,7 +200,14 @@ class RoyalSkyblockPlugin : LibreforgePlugin() {
     // SQLITE/MYSQL use this plugin's own database; ECO uses eco's data layer like the rest of the suite.
     // SQLite stays the default. Switching to ECO migrates islands.db on first boot (migrateSqliteIfPresent).
     private fun createStorage(): Storage {
-        val type = conf().getString("storage.type", "SQLITE")!!.uppercase(Locale.ROOT)
+        val type = conf().getString("storage.type", "SQLITE")!!.trim().uppercase(Locale.ROOT)
+        val sqliteFile = conf().getString("storage.sqlite-file", "islands.db")!!
+        if (type == "MARIADB" && File(dataFolder, sqliteFile).isFile) {
+            // versions up to 2026.52.5 called mariadb invalid and used the file
+            logger.severe("storage.type is mariadb, so islands are kept in that database, and $sqliteFile in this folder")
+            logger.severe("  is not read any more. If your islands are missing, they are in that file: stop the server and")
+            logger.severe("  set storage.type to sqlite to go on using it. If all is well, rename the file.")
+        }
         if (type == "ECO") {
             warnIfEcoStorageShared()
             return EcoStorage(this)

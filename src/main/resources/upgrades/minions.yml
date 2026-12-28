@@ -20,8 +20,9 @@
 #  Minion slots are per island, so each profile has its own cap that the owner and coop members
 #  share. The cap is enforced by the EcoMinions extension (extensions/EcoMinions/config.yml,
 #  island-limit): its base plus this track's current tier 'value'. Turn EcoMinions' own per-player
-#  and per-island limits off so they don't apply on top. Without EcoMinions and the extension,
-#  tiers charge and grant nothing.
+#  and per-island limits off so they don't apply on top. Without EcoMinions and the extension
+#  this track is not offered, because its tiers would grant nothing. The same goes while its
+#  island-limit is off or names another track. If a plugin of your own reads the tier, use effect: none.
 #
 #  Earlier versions granted LuckPerms ecominions.limit.N permissions here. Those are no longer
 #  needed; remove old grants with: lp user <player> permission unset ecominions.limit.N world=<world>

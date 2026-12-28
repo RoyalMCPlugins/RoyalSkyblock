@@ -156,6 +156,10 @@ public final class IslandCommand {
         }
         UUID targetId = known.getUniqueId();
         if (targetId.equals(player.getUniqueId())) {
+            if (!player.hasPermission("royalskyblock.home")) {
+                plugin.messages().send(player, "general.no-permission");
+                return;
+            }
             handleHome(player);
             return;
         }
@@ -202,6 +206,12 @@ public final class IslandCommand {
     }
 
     private void visit(Player player, String targetName, @Nullable UUID targetActive) {
+        if (targetActive != null && targetActive.equals(plugin.profiles().getActiveProfileId(player.getUniqueId()))
+                && !player.hasPermission("royalskyblock.home")) {
+            // a coop member's name leads home too
+            plugin.messages().send(player, "general.no-permission");
+            return;
+        }
         Island island = targetActive == null ? null : plugin.islands().getIslandByProfile(targetActive);
         if (island == null) {
             plugin.messages().send(player, "visit.no-target-island", "player", targetName);
@@ -1305,10 +1315,15 @@ public final class IslandCommand {
                 return;
             }
             java.util.List<String> orphans = new java.util.ArrayList<>();
+            int known = 0;
             try {
                 for (String name : names) {
-                    if (!name.startsWith(prefix) || plugin.worlds().isLoaded(name)) {
-                        continue;   // another feature's world (gardens share the store), or mid-creation
+                    if (!name.startsWith(prefix)) {
+                        continue;   // another feature's world (gardens share the store)
+                    }
+                    if (plugin.worlds().isLoaded(name)) {
+                        known++;
+                        continue;   // in use, or mid-creation
                     }
                     UUID islandId;
                     try {
@@ -1321,6 +1336,8 @@ public final class IslandCommand {
                     }
                     if (plugin.storage().getIsland(islandId) == null) {
                         orphans.add(name);
+                    } else {
+                        known++;
                     }
                 }
             } catch (StorageException e) {
@@ -1344,6 +1361,13 @@ public final class IslandCommand {
                     }
                     say(sender, "admin.orphans.purge-hint");
                 });
+                return;
+            }
+            if (orphans.size() > known && !(args.length >= 4 && args[3].equalsIgnoreCase("confirm"))) {
+                // more likely the wrong database than a server where most islands were deleted
+                int inUse = known;
+                onMain(() -> say(sender, "admin.orphans.many", "count", String.valueOf(orphans.size()),
+                        "known", String.valueOf(inUse)));
                 return;
             }
             int moved = 0;

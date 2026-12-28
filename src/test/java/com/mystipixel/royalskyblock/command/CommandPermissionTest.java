@@ -15,9 +15,12 @@ import java.io.File;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 // Every /is and /bank command has a permission players can hold: non-blank (Bukkit treats an unknown
@@ -87,6 +90,14 @@ class CommandPermissionTest {
             }
         }
         assertTrue(problems.isEmpty(), String.join("\n", problems));
+
+        // the nodes plugin.yml has for these are what an owner takes away to close them
+        Map<String, String> own = Map.of("island home", "royalskyblock.home", "island go", "royalskyblock.home",
+                "island bank", "royalskyblock.bank", "bank", "royalskyblock.bank",
+                "island upgrade", "royalskyblock.upgrade", "island upgrades", "royalskyblock.upgrade");
+        Map<String, String> found = new HashMap<>();
+        commands.forEach(command -> found.put(command[0], command[1]));
+        own.forEach((path, permission) -> assertEquals(permission, found.get(path), path));
     }
 
     private static void walk(CommandBase command, String parent, List<String[]> out) {

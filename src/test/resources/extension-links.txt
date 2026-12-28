@@ -45,6 +45,11 @@ api/RoyalSkyblockApi featureBlocked (Ljava/util/UUID;Ljava/lang/String;)Z
 api/RoyalSkyblockApi islandMayTake (Lorg/bukkit/entity/Item;)Z
 api/RoyalSkyblockApi profileGamemode (Ljava/util/UUID;)Ljava/lang/String;
 api/RoyalSkyblockApi profileNoteOf (Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;)Ljava/util/concurrent/CompletableFuture;
+api/garden/GardenLevelUpEvent <init> (Lorg/bukkit/entity/Player;Ljava/util/UUID;I)V
+api/garden/GardenMilestoneEvent <init> (Lorg/bukkit/entity/Player;Ljava/util/UUID;Ljava/lang/String;I)V
+api/garden/GardenPestKillEvent <init> (Lorg/bukkit/entity/Player;Ljava/util/UUID;Ljava/lang/String;J)V
+api/garden/GardenPlotUnlockEvent <init> (Lorg/bukkit/entity/Player;Ljava/util/UUID;Ljava/lang/String;I)V
+api/garden/GardenVisitorServedEvent <init> (Lorg/bukkit/entity/Player;Ljava/util/UUID;Ljava/lang/String;J)V
 currency/Cost <init> (Ljava/lang/String;D)V
 currency/Cost amount ()D
 currency/Cost currency ()Ljava/lang/String;

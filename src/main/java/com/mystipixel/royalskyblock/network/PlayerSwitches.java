@@ -3,6 +3,7 @@ package com.mystipixel.royalskyblock.network;
 import com.mystipixel.royalskyblock.RoyalSkyblockPlugin;
 import com.mystipixel.royalskyblock.data.PlayerSessions;
 import com.mystipixel.royalskyblock.data.ProfileRows;
+import com.mystipixel.royalskyblock.data.SqlSettings;
 import com.mystipixel.royalskyblock.data.SqlStorage;
 import com.mystipixel.royalskyblock.message.Reason;
 import com.mystipixel.royalskyblock.profile.ProfileData;
@@ -153,7 +154,7 @@ public final class PlayerSwitches {
         if (!(plugin.storage() instanceof SqlStorage sql) || !sql.shared()) {
             missing.add("storage.type has to be mysql");
         }
-        if (!"mysql".equalsIgnoreCase(plugin.conf().getString("world.slime-data-source", "file"))) {
+        if (!SqlSettings.isMysql(plugin.conf().getString("world.slime-data-source", "file"))) {
             missing.add("world.slime-data-source has to be mysql");
         }
         if (plugin.conf().getString("storage.server-id", "").isBlank()) {
