@@ -182,6 +182,7 @@ messages:
     delete-not-owner: "&cYou can only delete profiles you own: use &e/is leave &cto leave a coop."
     delete-active: "&cYou can't delete the profile you're on: switch to another first."
     delete-only: "&cYou can't delete your only profile."
+    delete-running: "&7That profile is already being deleted."
     # %banks% lists every bank on the profile that still holds money, joined by delete-bank-separator.
     delete-banks: "&cEmpty the banks on this profile before deleting it: &f%banks%"
     delete-bank-coop: "the coop bank (%amount%)"
@@ -198,6 +199,7 @@ messages:
       storage: "Your profile data couldn't be read right now. Nothing was changed: try again in a minute."
       bank-busy: "A bank transaction is still running: wait a moment, then try again."
       dead: "You can't switch profiles while dead."
+      deleting: "That profile is being deleted."
       switch-cooldown: "Wait %seconds%s before switching again."
       # another plugin is still saving something for the player (a trade, an outfit change)
       plugin-busy: "Something of yours is still being saved: wait a moment, then try again."

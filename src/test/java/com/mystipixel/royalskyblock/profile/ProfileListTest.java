@@ -6,6 +6,7 @@ import com.mystipixel.royalskyblock.api.ProfileDeleteEvent;
 import com.mystipixel.royalskyblock.api.ProfileInfo;
 import com.mystipixel.royalskyblock.data.Storage;
 import com.mystipixel.royalskyblock.island.Island;
+import com.mystipixel.royalskyblock.message.ReasonException;
 import com.mystipixel.royalskyblock.util.ReloadSafeTasks;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -23,14 +24,18 @@ import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 // Which profiles other plugins are told about while one of them is being deleted.
@@ -45,6 +50,7 @@ class ProfileListTest {
     private final Profile first = profile("Apple", 1);
     private final Profile second = profile("Banana", 2);
     private final List<Profile> stored = new ArrayList<>(List.of(first, second));
+    private final CompletableFuture<Void> claimed = CompletableFuture.completedFuture(null);
     private final CompletableFuture<Void> islandGone = new CompletableFuture<>();
     private final Queue<Runnable> nextTick = new ArrayDeque<>();
     private final List<List<UUID>> listedAtEvent = new ArrayList<>();
@@ -77,7 +83,7 @@ class ProfileListTest {
         Island island = mock(Island.class);
         when(island.id()).thenReturn(UUID.randomUUID());
         when(plugin.islands().getIslandByProfileFresh(first.id())).thenReturn(island);
-        when(plugin.islands().claimForDelete(any())).thenReturn(CompletableFuture.completedFuture(null));
+        when(plugin.islands().claimForDelete(any())).thenReturn(claimed);
         when(plugin.islands().askDelete(any(), any(), any())).thenReturn(null);
         when(plugin.islands().deleteIsland(any())).thenReturn(islandGone);
         when(plugin.resetCooldown().refusal(any())).thenReturn(null);
@@ -132,6 +138,58 @@ class ProfileListTest {
         List.copyOf(nextTick).forEach(Runnable::run);
         assertEquals(List.of(List.of(second.id())), listedAtEvent);
         assertFalse(profiles.isDeleting(first.id()));
+    }
+
+    @Test
+    void aProfileIsLeftOutWhileTheClaimIsWaitingAndBackWhenItIsRefused() {
+        CompletableFuture<Void> waiting = new CompletableFuture<>();
+        when(plugin.islands().claimForDelete(any())).thenReturn(waiting);
+        CompletableFuture<Boolean> result = profiles.deleteProfile(player, first.id());
+        assertEquals(List.of(second.id()), listed());
+        waiting.completeExceptionally(new IllegalStateException("on another server"));
+        assertTrue(result.isCompletedExceptionally());
+        assertEquals(List.of(first.id(), second.id()), listed());
+    }
+
+    @Test
+    void aProfileIsLeftOutWhenItsDeleteBeginsDuringTheRead() {
+        boolean[] asked = {false};
+        when(storage.getProfilesByOwner(PLAYER)).thenAnswer(call -> {
+            List<Profile> read = List.copyOf(stored);
+            if (!asked[0]) {
+                asked[0] = true;
+                profiles.deleteProfile(player, first.id());
+            }
+            return read;
+        });
+        assertEquals(List.of(second.id()), listed());
+    }
+
+    @Test
+    void askingTwiceDeletesOnce() {
+        CompletableFuture<Boolean> result = profiles.deleteProfile(player, first.id());
+        assertFalse(profiles.deleteProfile(player, first.id()).join());
+        assertEquals(List.of(second.id()), listed());
+        islandGone.complete(null);
+        assertTrue(result.join());
+        assertEquals(1, listedAtEvent.size());
+        verify(plugin.islands()).deleteIsland(any());
+    }
+
+    @Test
+    void aDeleteThatThrowsAtOnceIsOver() {
+        when(plugin.islands().deleteIsland(any())).thenThrow(new IllegalStateException("no database"));
+        assertTrue(profiles.deleteProfile(player, first.id()).isCompletedExceptionally());
+        assertEquals(List.of(first.id(), second.id()), listed());
+    }
+
+    @Test
+    void nobodySwitchesToAProfileThatIsBeingDeleted() {
+        profiles.deleteProfile(player, first.id());
+        CompletionException refused = assertThrows(CompletionException.class,
+                () -> profiles.switchProfile(player, first.id()).join());
+        assertEquals("profile.errors.deleting", ((ReasonException) refused.getCause()).reason().key());
+        verify(storage, never()).setActiveProfile(any(), any());
     }
 
     private List<UUID> listed() {

@@ -1486,6 +1486,9 @@ public final class ProfileManager {
         if (targetId.equals(current)) {
             return CompletableFuture.completedFuture(true);
         }
+        if (cause == ProfilePreSwitchEvent.Cause.COMMAND && deleting.contains(targetId)) {
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.deleting")));
+        }
         if (player.isDead()) {
             // the new profile's health would be set on a dead player, and their drops are still being decided
             return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.dead")));
@@ -1794,6 +1797,10 @@ public final class ProfileManager {
             plugin.messages().sendPlain(player, "profile.delete-not-owner");
             return CompletableFuture.completedFuture(false);
         }
+        if (deleting.contains(targetId)) {
+            plugin.messages().sendPlain(player, "profile.delete-running");
+            return CompletableFuture.completedFuture(false);
+        }
         if (targetId.equals(getActiveProfileId(uuid))) {
             plugin.messages().sendPlain(player, "profile.delete-active");
             return CompletableFuture.completedFuture(false);
@@ -1840,6 +1847,7 @@ public final class ProfileManager {
         CompletableFuture<Void> claimed = island != null
                 ? plugin.islands().claimForDelete(island.id())
                 : CompletableFuture.completedFuture(null);
+        deleting.add(targetId);   // already while the claim is waiting; fireDeleted takes it out
         return afterClaim(claimed, () -> {
             // asked before anyone is removed: a plugin that refuses must find the coop untouched
             Reason refused = island == null ? null : plugin.islands().askDelete(island,
@@ -1864,7 +1872,6 @@ public final class ProfileManager {
             }
             removeMembersForDelete(uuid, target);
         }, () -> {
-            deleting.add(targetId);
             profileCache.remove(targetId);
             offlineProfiles.remove(targetId);
             forgetProfiles(uuid);
@@ -1885,14 +1892,13 @@ public final class ProfileManager {
                         }
                     })
                     .thenRun(() -> dropForfeits(targetId))
-                    .whenComplete((ignored, error) -> {
-                        profileCache.remove(targetId);   // anything that re-read it meanwhile
-                        if (error != null) {
-                            deleting.remove(targetId);
-                        }
-                    })
+                    .whenComplete((ignored, error) -> profileCache.remove(targetId))   // anything that re-read it meanwhile
                     .thenRun(() -> fireDeleted(targetId, uuid, formerMembers))
                     .thenApply(ignored -> true);
+        }).whenComplete((ok, error) -> {
+            if (error != null) {
+                deleting.remove(targetId);
+            }
         });
     }
 
