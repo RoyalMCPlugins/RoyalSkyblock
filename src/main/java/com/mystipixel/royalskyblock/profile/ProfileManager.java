@@ -82,8 +82,8 @@ public final class ProfileManager {
     private volatile @Nullable VersionPoller<UUID> poller;
     private final CoopInvites invites;
 
-    // Profiles part-way through deletion. Invite accepts are refused for them, or a reload of the
-    // still-existing row would be saved straight back.
+    // Profiles part-way through deletion, until their ProfileDeleteEvent has fired. Invite accepts are refused for
+    // them, or a reload of the still-existing row would be saved straight back; other plugins aren't told about them.
     private final java.util.Set<UUID> deleting = ConcurrentHashMap.newKeySet();
 
     // prepared: see preparedProfileId
@@ -1486,6 +1486,9 @@ public final class ProfileManager {
         if (targetId.equals(current)) {
             return CompletableFuture.completedFuture(true);
         }
+        if (cause == ProfilePreSwitchEvent.Cause.COMMAND && deleting.contains(targetId)) {
+            return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.deleting")));
+        }
         if (player.isDead()) {
             // the new profile's health would be set on a dead player, and their drops are still being decided
             return CompletableFuture.failedFuture(new ReasonException(new Reason("profile.errors.dead")));
@@ -1708,7 +1711,10 @@ public final class ProfileManager {
         return islandProfile.id().equals(activeProfile) ? role : IslandRole.VISITOR;
     }
 
-    /** Every profile the player owns or belongs to, oldest first, read on the storage thread. */
+    /**
+     * Every profile the player owns or belongs to, oldest first, read on the storage thread. Without those being
+     * deleted.
+     */
     public CompletableFuture<List<com.mystipixel.royalskyblock.api.ProfileInfo>> listProfiles(UUID player) {
         DbExecutor db = plugin.db();
         if (db == null) {
@@ -1727,6 +1733,8 @@ public final class ProfileManager {
             }
             UUID active = storedActive(player);
             return found.values().stream()
+                    // after the reads: a delete that ended since they began has fired its event by now
+                    .filter(p -> !deleting.contains(p.id()))
                     .sorted(java.util.Comparator.comparingLong(Profile::createdAt))
                     .map(p -> new com.mystipixel.royalskyblock.api.ProfileInfo(p.id(), p.name(), p.gamemode().key(),
                             p.owner(), p.createdAt(), p.id().equals(active)))
@@ -1789,6 +1797,10 @@ public final class ProfileManager {
             plugin.messages().sendPlain(player, "profile.delete-not-owner");
             return CompletableFuture.completedFuture(false);
         }
+        if (deleting.contains(targetId)) {
+            plugin.messages().sendPlain(player, "profile.delete-running");
+            return CompletableFuture.completedFuture(false);
+        }
         if (targetId.equals(getActiveProfileId(uuid))) {
             plugin.messages().sendPlain(player, "profile.delete-active");
             return CompletableFuture.completedFuture(false);
@@ -1835,6 +1847,7 @@ public final class ProfileManager {
         CompletableFuture<Void> claimed = island != null
                 ? plugin.islands().claimForDelete(island.id())
                 : CompletableFuture.completedFuture(null);
+        deleting.add(targetId);   // already while the claim is waiting; fireDeleted takes it out
         return afterClaim(claimed, () -> {
             // asked before anyone is removed: a plugin that refuses must find the coop untouched
             Reason refused = island == null ? null : plugin.islands().askDelete(island,
@@ -1859,7 +1872,6 @@ public final class ProfileManager {
             }
             removeMembersForDelete(uuid, target);
         }, () -> {
-            deleting.add(targetId);
             profileCache.remove(targetId);
             offlineProfiles.remove(targetId);
             forgetProfiles(uuid);
@@ -1880,12 +1892,14 @@ public final class ProfileManager {
                         }
                     })
                     .thenRun(() -> dropForfeits(targetId))
+                    .whenComplete((ignored, error) -> profileCache.remove(targetId))   // anything that re-read it meanwhile
                     .thenRun(() -> fireDeleted(targetId, uuid, formerMembers))
-                    .thenApply(ignored -> true)
-                    .whenComplete((ok, error) -> {
-                        profileCache.remove(targetId);   // anything that re-read it meanwhile
-                        deleting.remove(targetId);
-                    });
+                    .thenApply(ignored -> true);
+        }).whenComplete((ok, error) -> {
+            if (error != null) {
+                deleting.remove(targetId);
+                forgetProfiles(uuid);   // a list read meanwhile lacks it
+            }
         });
     }
 
@@ -1903,11 +1917,14 @@ public final class ProfileManager {
 
     // listeners expect the main thread; a delete can finish on the storage thread
     private void fireOnMain(java.util.function.Supplier<org.bukkit.event.Event> event) {
-        Runnable fire = () -> Bukkit.getPluginManager().callEvent(event.get());
+        onMainThread(() -> Bukkit.getPluginManager().callEvent(event.get()));
+    }
+
+    private void onMainThread(Runnable task) {
         if (Bukkit.isPrimaryThread()) {
-            fire.run();
+            task.run();
         } else {
-            plugin.reloadSafe().next(fire);
+            plugin.reloadSafe().next(task);
         }
     }
 
@@ -1928,7 +1945,13 @@ public final class ProfileManager {
     }
 
     private void fireDeleted(UUID profileId, UUID owner, java.util.Set<UUID> formerMembers) {
-        fireOnMain(() -> new ProfileDeleteEvent(profileId, owner, formerMembers));
+        onMainThread(() -> {
+            try {
+                Bukkit.getPluginManager().callEvent(new ProfileDeleteEvent(profileId, owner, formerMembers));
+            } finally {
+                deleting.remove(profileId);
+            }
+        });
     }
 
     /**
@@ -2743,12 +2766,13 @@ public final class ProfileManager {
     private UUID landingProfile(Player player) {
         List<Profile> owned = storage.getProfilesByOwner(player.getUniqueId());
         for (Profile profile : owned) {
-            if (profile.gamemode() != Gamemode.IRONMAN) {
+            if (profile.gamemode() != Gamemode.IRONMAN && !deleting.contains(profile.id())) {
                 return profile.id();
             }
         }
         int max = plugin.conf().getInt("profiles.max-profiles", 3);
-        return owned.size() < max ? createDefaultProfile(player, null).id() : owned.get(0).id();
+        return owned.size() < max ? createDefaultProfile(player, null).id()
+                : owned.stream().map(Profile::id).filter(id -> !deleting.contains(id)).findFirst().orElse(owned.get(0).id());
     }
 
     private static final int BANK_BUSY_RETRIES = 10;
