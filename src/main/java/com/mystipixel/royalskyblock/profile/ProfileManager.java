@@ -1898,6 +1898,7 @@ public final class ProfileManager {
         }).whenComplete((ok, error) -> {
             if (error != null) {
                 deleting.remove(targetId);
+                forgetProfiles(uuid);   // a list read meanwhile lacks it
             }
         });
     }
@@ -2765,12 +2766,13 @@ public final class ProfileManager {
     private UUID landingProfile(Player player) {
         List<Profile> owned = storage.getProfilesByOwner(player.getUniqueId());
         for (Profile profile : owned) {
-            if (profile.gamemode() != Gamemode.IRONMAN) {
+            if (profile.gamemode() != Gamemode.IRONMAN && !deleting.contains(profile.id())) {
                 return profile.id();
             }
         }
         int max = plugin.conf().getInt("profiles.max-profiles", 3);
-        return owned.size() < max ? createDefaultProfile(player, null).id() : owned.get(0).id();
+        return owned.size() < max ? createDefaultProfile(player, null).id()
+                : owned.stream().map(Profile::id).filter(id -> !deleting.contains(id)).findFirst().orElse(owned.get(0).id());
     }
 
     private static final int BANK_BUSY_RETRIES = 10;
