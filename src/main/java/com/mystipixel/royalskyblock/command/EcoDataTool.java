@@ -110,7 +110,7 @@ final class EcoDataTool {
 
     private View view(EcoMoves moves, UUID player) throws Exception {
         Profile profile = plugin.storage().getProfilesByOwner(player).stream()
-                .filter(p -> p.gamemode() != Gamemode.IRONMAN)
+                .filter(p -> p.gamemode() != Gamemode.IRONMAN && !plugin.profiles().isDeleting(p.id()))
                 .min(Comparator.comparingLong(Profile::createdAt)).orElse(null);
         if (profile == null) {
             return new View(null, Map.of(), null);
