@@ -188,8 +188,9 @@ public final class RoyalSkyblockApi {
     }
 
     /**
-     * Every profile the player owns or is a member of, oldest first, whether they are online or not. Read
-     * on the storage thread; the result completes on that thread, exceptionally if the store cannot be read.
+     * Every profile the player owns or is a member of, oldest first, whether they are online or not. A profile
+     * that is being deleted is left out, and is back if the delete fails. Read on the storage thread; the result
+     * completes on that thread, exceptionally if the store cannot be read.
      * For migrations and admin tools, not for frequent use.
      */
     public static CompletableFuture<List<ProfileInfo>> profilesOf(UUID player) {
